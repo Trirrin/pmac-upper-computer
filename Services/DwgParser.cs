@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
+using CSMath;
 using System.Text;
 using UpperComputer.Models;
 using ACadSharp;
@@ -122,9 +124,16 @@ namespace UpperComputer.Services
             }
             BlockCount = CountUserBlocks(doc);
 
+            var visible = doc.Entities.Where(e => e != null && !e.IsInvisible).ToList();
+            var annotations = FindMechanicalAnnotations(visible);
             List<GeoShape> shapes = new List<GeoShape>();
-            foreach (Entity e in doc.Entities)
+            foreach (Entity e in visible)
             {
+                if (annotations.Contains(e))
+                {
+                    CountSkipped(e);
+                    continue;
+                }
                 Emit(e, shapes, 0);
             }
             return shapes;
@@ -464,10 +473,75 @@ namespace UpperComputer.Services
             CountSkipped(e);
         }
 
+        private const string OutlineLayer = "\u7c97\u5b9e\u7ebf";
+        private const string CenterLayer = "\u4e2d\u5fc3\u7ebf";
+        private const string ThinLineLayer = "\u7ec6\u5b9e\u7ebf";
+
+        private HashSet<Entity> FindMechanicalAnnotations(List<Entity> entities)
+        {
+            var skipped = new HashSet<Entity>();
+            // Thin lines alone may define the part.
+            if (!entities.Any(e => LayerName(e) == OutlineLayer &&
+                    (e is Line || e is LwPolyline || e is Circle || e is Arc)) ||
+                !entities.Any(e => LayerName(e) == ThinLineLayer &&
+                    (e is Dimension || e is Leader || e is MultiLeader)))
+                return skipped;
+
+            skipped.UnionWith(entities.Where(e => LayerName(e) == ThinLineLayer));
+
+            // A surface texture symbol may have only its horizontal shelf on the thin layer.
+            var lines = entities.OfType<Line>().Where(l => LayerName(l) == OutlineLayer).ToList();
+            var byRight = lines.ToLookup(l => new XY(Right(l).X, Right(l).Y));
+            var byLeft = lines.ToLookup(l => Left(l));
+            foreach (var shelf in skipped.OfType<LwPolyline>().ToList())
+            {
+                if (shelf.IsClosed || shelf.Vertices.Count != 2 || shelf.Vertices[0].Bulge != 0)
+                    continue;
+                var a = shelf.Vertices[0].Location;
+                var b = shelf.Vertices[1].Location;
+                if (Math.Abs(a.Y - b.Y) > 1e-6 || a.X == b.X) continue;
+                foreach (var rise in byRight[a.X < b.X ? a : b])
+                {
+                    var tip = Left(rise);
+                    double width = Right(rise).X - tip.X;
+                    if (width <= 0 || Math.Abs((Right(rise).Y - tip.Y) / width - Math.Sqrt(3)) > 0.06)
+                        continue;
+                    foreach (var fall in byRight[new XY(tip.X, tip.Y)])
+                    {
+                        var start = Left(fall);
+                        double half = tip.X - start.X;
+                        if (Math.Abs(half / width - 0.5) > 0.03 ||
+                            Math.Abs((start.Y - tip.Y) / half - Math.Sqrt(3)) > 0.06)
+                            continue;
+                        foreach (var bar in byLeft[start])
+                        {
+                            var end = Right(bar);
+                            if (Math.Abs(end.Y - start.Y) > 1e-6 ||
+                                Math.Abs((end.X - start.X) / width - 1) > 0.03) continue;
+                            skipped.Add(rise);
+                            skipped.Add(fall);
+                            skipped.Add(bar);
+                        }
+                    }
+                }
+            }
+            return skipped;
+        }
+
+        private static XYZ Left(Line line)
+        {
+            return line.StartPoint.X < line.EndPoint.X ? line.StartPoint : line.EndPoint;
+        }
+
+        private static XYZ Right(Line line)
+        {
+            return line.StartPoint.X < line.EndPoint.X ? line.EndPoint : line.StartPoint;
+        }
+
         private static bool IsNonPartLayer(string layer)
         {
             string name = (layer ?? string.Empty).ToUpperInvariant();
-            return name.Contains("FRAME") || name.Contains("BORDER") || name.Contains("TITLE")
+            return name == CenterLayer || name.Contains("FRAME") || name.Contains("BORDER") || name.Contains("TITLE")
                 || name.Contains("SHEET") || name.Contains("图框") || name.Contains("标题栏");
         }
 

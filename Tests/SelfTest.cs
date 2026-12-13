@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using ACadSharp.Entities;
+using CSMath;
 using UpperComputer.Models;
 using UpperComputer.Services;
 using UpperComputer.Ui;
@@ -45,6 +47,7 @@ namespace UpperComputer.Tests
                 : string.Format("X={0}, Y={1}, 回零={2}", status.PosX, status.PosY, status.IsHomed)));
 
             results.Add(TestDxfEntities());
+            results.Add(TestMechanicalLayers());
             results.Add(TestShapeFile());
             results.Add(TestNcExport());
             results.Add(TestInteractiveDraw());
@@ -553,6 +556,47 @@ namespace UpperComputer.Tests
             catch (Exception ex)
             {
                 return Make("三点定弧", false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestMechanicalLayers()
+        {
+            const string name = "Mechanical drawing layers";
+            try
+            {
+                var doc = new ACadSharp.CadDocument();
+                var thin = new ACadSharp.Tables.Layer("\u7ec6\u5b9e\u7ebf");
+                var thick = new ACadSharp.Tables.Layer("\u7c97\u5b9e\u7ebf");
+                var axis = new ACadSharp.Tables.Layer("\u4e2d\u5fc3\u7ebf");
+                doc.Entities.Add(new Line { Layer = thin });
+                doc.Entities.Add(new DimensionAligned { Layer = thin });
+                var parser = new DwgParser();
+                bool standalone = parser.ParseDocument(doc).Single().Layer == thin.Name;
+                doc.Entities.Add(new Line { Layer = thick });
+                doc.Entities.Add(new Line { Layer = axis });
+                doc.Entities.Add(new Line());
+                // Two identical profiles, only the first has a thin annotation leader.
+                foreach (int x in new[] { 0, 20 })
+                {
+                    var left = new XYZ(x, 4, 0);
+                    var tip = new XYZ(x + 2, 0.5, 0);
+                    doc.Entities.Add(new Line(left, tip) { Layer = thick });
+                    doc.Entities.Add(new Line(tip, new XYZ(x + 6, 7.5, 0)) { Layer = thick });
+                    doc.Entities.Add(new Line(left, new XYZ(x + 4, 4, 0)) { Layer = thick });
+                }
+                var leader = new LwPolyline { Layer = thin };
+                leader.Vertices.Add(new LwPolyline.Vertex(6, 7.5));
+                leader.Vertices.Add(new LwPolyline.Vertex(16, 7.5));
+                doc.Entities.Add(leader);
+                var shapes = parser.ParseDocument(doc);
+                bool ok = standalone && shapes.Count == 5
+                    && shapes.OfType<LineShape>().Count(s => s.Start.X >= 20) == 3
+                    && shapes.Any(s => s.Layer == "0") && parser.SkippedCount == 7;
+                return Make(name, ok, "Retained shapes: " + shapes.Count);
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
             }
         }
 
