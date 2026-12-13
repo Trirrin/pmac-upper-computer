@@ -1,0 +1,43 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-selftest:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build solution (${{ matrix.configuration }}|x86)
+        shell: pwsh
+        run: |
+          msbuild UpperComputer.sln /t:Build /p:Configuration=${{ matrix.configuration }} /p:Platform=x86 /m /nologo /v:minimal
+
+      - name: Run self-test (${{ matrix.configuration }})
+        shell: pwsh
+        run: |
+          $exe = "bin\x86\${{ matrix.configuration }}\UpperComputer.exe"
+          $out = "selftest-${{ matrix.configuration }}.txt"
+          & $exe --selftest $out
+          $code = $LASTEXITCODE
+          if (Test-Path $out) {
+            Get-Content $out -Encoding UTF8
+          }
+          exit $code
