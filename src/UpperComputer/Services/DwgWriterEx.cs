@@ -102,7 +102,7 @@ namespace UpperComputer.Services
             return layer;
         }
 
-        /// <summary>可还原的块实例数，供命令行与自检统计。</summary>
+        /// <summary>Counts block instances that can be restored as INSERT entities.</summary>
         public static int CountRestorableBlocks(List<GeoShape> shapes)
         {
             return BlockBuilder.Collect(shapes).Count;

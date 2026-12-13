@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x86</Platform>
+    <ProjectGuid>{8D7E4A2B-6F1C-4B9E-9A3D-5C2F1E8B7A64}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <RootNamespace>UpperComputer.Tests</RootNamespace>
+    <AssemblyName>UpperComputer.Tests</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>7.3</LangVersion>
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x86' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\x86\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x86' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\x86\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\UpperComputer\UpperComputer.csproj">
+      <Project>{11111111-2222-3333-4444-555555555555}</Project>
+      <Name>UpperComputer</Name>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="ACadSharp">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>..\..\lib\dwg\ACadSharp.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Helpers\CadTestFixtures.cs" />
+    <Compile Include="Helpers\TestCanvas.cs" />
+    <Compile Include="Helpers\TestMainForm.cs" />
+    <Compile Include="Services\CadRoundTripTests.cs" />
+    <Compile Include="Services\CoordinateMapperTests.cs" />
+    <Compile Include="Services\DwgParserTests.cs" />
+    <Compile Include="Services\DxfParserTests.cs" />
+    <Compile Include="Services\GeometryAdvisorTests.cs" />
+    <Compile Include="Services\NcProgramWriterTests.cs" />
+    <Compile Include="Services\PmacServiceTests.cs" />
+    <Compile Include="Services\ShapeFileTests.cs" />
+    <Compile Include="Services\ShapeTransformTests.cs" />
+    <Compile Include="Ui\CanvasDrawingTests.cs" />
+    <Compile Include="Ui\CanvasSnapTests.cs" />
+    <Compile Include="Ui\CanvasViewAndRenderingTests.cs" />
+    <Compile Include="Ui\CoordinateInputPanelTests.cs" />
+    <Compile Include="Ui\MainFormTests.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

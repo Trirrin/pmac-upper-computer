@@ -334,7 +334,7 @@ namespace UpperComputer.Ui
                 || double.TryParse(t, NumberStyles.Float, CultureInfo.CurrentCulture, out v);
         }
 
-        /// <summary>纯逻辑构造入口，界面与自检共用：成功返回图元，失败给出中文原因。</summary>
+        /// <summary>Builds a shape from numeric input parameters; returns false with a Chinese error message on invalid input.</summary>
         public static bool TryBuild(int typeIndex, double[] v, out GeoShape shape, out string error)
         {
             shape = null;

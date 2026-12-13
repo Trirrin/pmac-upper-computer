@@ -20,21 +20,28 @@
 | 文件 | 打开 **DWG / DXF**（ACadSharp 统一解析，DWG 覆盖 R14~2018，含块引用、样条、椭圆、ByLayer 颜色与机械标注过滤）、`.ucg` 工程、保存 / 另存为、**导出 DXF / 导出 DWG 图纸**（AC1032 毫米制，主流 CAD 可直接打开）；有图元且被修改时标题带 `*`，关闭、新建、打开前才询问保存（空白画布不打扰） | 文件菜单 |
 | 对接 | 导出 PMAC 运动程序（`&1` / `CLOSE` / `OPEN PROG` / `ABS` / `LINEAR` / `TA` / `TM`） | 文件 → 导出 PMAC |
 | 通信 | Mock 通信（默认，状态每 100 ms 刷新）+ PcommServer 封装骨架（待接板启用） | 连接 / 断开 |
-| 自检 | 37 项内置自检，覆盖解析、映射、绘制、预览、几何关系、端点/网格吸附、坐标输入、快捷键隔离、文档脏状态/撤销栈、CAD 块单位/基点/镜像变换、机械标注过滤、样条/椭圆、DXF 与 DWG 读写往返、导出全链路 | 帮助 → 自检 |
 
 ---
 
 ## 2. 编译
 
-用 Visual Studio 2022 打开 `UpperComputer.sln`，确认平台为 **x86**，F5 运行。命令行编译（本机已实测通过）：
+用 Visual Studio 打开 `UpperComputer.sln`，确认平台为 **x86**，将 `UpperComputer` 设为启动项目后按 F5 运行。
 
-```
-& "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe" `
-  "C:\Users\jiu\Desktop\jiang\UpperComputer\UpperComputer.csproj" `
-  /t:Rebuild /p:Configuration=Debug /p:Platform=x86
+命令行编译整个解决方案（含独立测试工程，需先还原 NuGet 测试包）：
+
+```powershell
+& "<VS>\MSBuild\Current\Bin\MSBuild.exe" UpperComputer.sln `
+  /restore /t:Rebuild /p:Configuration=Debug /p:Platform=x86
 ```
 
-产物：`bin\x86\Debug\UpperComputer.exe`。
+仅编译生产程序（不引入任何测试代码与测试包）：
+
+```powershell
+& "<VS>\MSBuild\Current\Bin\MSBuild.exe" src\UpperComputer\UpperComputer.csproj `
+  /t:Rebuild /p:Configuration=Release /p:Platform=x86
+```
+
+生产产物：`src\UpperComputer\bin\x86\Debug\UpperComputer.exe`（或 `Release\UpperComputer.exe`）。
 
 ---
 
@@ -42,7 +49,6 @@
 
 | 命令 | 作用 | 退出码 |
 | --- | --- | --- |
-| `UpperComputer.exe --selftest <out.txt>` | 跑 37 项自检，结果写入 out.txt | 0 = 全部 PASS |
 | `UpperComputer.exe --parse <dwg\|dxf> <out.txt>` | 逐条列出解析出的图元、格式版本、块定义/块引用数、未识别实体明细、统计、包围盒、路径长度 | 0 成功 / 2 失败 |
 | `UpperComputer.exe --nc <dwg\|dxf> <out.pmc>` | 把图纸直接转成 PMAC 程序文本 | 0 / 2 |
 | `UpperComputer.exe --dxf <dwg\|dxf\|ucg> <out.dxf>` | 另存为毫米制 DXF（CAD 可直接打开） | 0 / 2 |
@@ -52,58 +58,42 @@
 
 PowerShell 调用请用 `Start-Process -Wait -PassThru` 再取 `ExitCode`，直接 `& exe` 对 WinExe 会立即返回：
 
-```
-$p = Start-Process "bin\x86\Debug\UpperComputer.exe" -ArgumentList @('--selftest','selftest.txt') -Wait -PassThru
+```powershell
+$p = Start-Process "src\UpperComputer\bin\x86\Debug\UpperComputer.exe" -ArgumentList @('--parse','Samples\sample.dxf','parse.txt') -Wait -PassThru
 $p.ExitCode
 ```
 
 ---
 
-## 4. 自动验收：自检 37 项
+## 4. 自动化测试（MSTest，独立工程 `UpperComputer.Tests`）
 
-`--selftest` 或界面"帮助 → 自检"输出（本机实测 37/37 全部 PASS）：
+测试代码完全独立于生产程序，位于 `tests\UpperComputer.Tests\`，不编译进 `UpperComputer.exe`，也不在界面暴露自检入口。可通过 Visual Studio Test Explorer 或命令行执行：
 
-| # | 自检项 | 断言内容 | 实测输出 |
-| --- | --- | --- | --- |
-| 1 | 通信连接 | `Connect()` 返回 true | 已建立连接 |
-| 2 | 图形解析 | 解析自造样图返回图元数 ≥ 5 | 解析出 5 个图元 |
-| 3 | 坐标映射往返 | 像素→机床→像素误差 < 1e-6 | 1.42E-014 |
-| 4 | 状态读取 | `GetStatus()` 非空且字段可读 | X/Y 坐标与回零状态 |
-| 5 | DXF 实体识别 | 自造 DXF（LINE、CIRCLE R20、90° ARC、闭合 LWPOLYLINE、带 bulge LWPOLYLINE）四类齐全 | 直线 1、圆 1、圆弧 2、折线 1；圆 R20.00，90° 弧存在 |
-| 6 | Mechanical drawing layers | 机械图过滤细实线标注、中心线与表面粗糙度符号，保留粗实线与独立细实线轮廓 | Retained shapes: 5 |
-| 7 | 工程文件往返 | `.ucg` 写入 N 个、读回 N 个 | 写入 5、读回 5 |
-| 8 | PMAC 程序导出 | 生成程序非空、含 `LINEAR` 与 `X` | 255 行，路径长 978.95 mm |
-| 9 | 交互绘制 | 模拟鼠标：拖直线、拖圆、三点折线 + 右键收尾 | 直线 1、圆 1、折线 1，共 3 个图元 |
-| 10 | 三点定弧 | 三点定弧的半径与包含角正确 | R=5.00，包含角 180.0° |
-| 11 | 适应窗口居中 | 包围盒中心落在画布中心（容差 2 px）且不越界 | dx=0.00 dy=0.00 px |
-| 12 | 矩形绘制 | 两个对角点拖出，宽高等于两点差 | 20.00 × 15.00 mm |
-| 13 | 圆相切吸附 | 圆心距 30、已有 R15，拖到 R14.80 应吸附成 R15.00 | R15.00，外切 |
-| 14 | 共线提示 | 光标落在既有边延长线上，吸附到同 X / 同 Y | Y=50.00、X=100.00 |
-| 15 | Endpoint snap with grid enabled | 开启 1 mm 网格捕捉时仍优先吸附到非整数端点与角点，橙色吸附框居中 | nonInt=True, markerCenter=True |
-| 16 | Fresh-click snap and polyline close | 未移动鼠标直接点击可吸附端点；折线闭合吸附到首点且收尾清空提示 | freshClick=True, polyClose=True |
-| 17 | 绘制预览渲染 | 折线/圆弧/矩形在未完成状态下画出蓝色预览（统计像素） | 折线 146、圆弧 153、矩形 194 px |
-| 18 | 坐标输入图元 | 五种图元按数值构造后入图，Id 前缀与尺寸正确 | L1/R2/C3/A4/P5，矩形 60.0×30.0 |
-| 19 | 坐标输入条 | 输入条五类构造全部通过，非法值被拒绝 | 5/5；负半径提示"半径必须大于 0" |
-| 20 | 纯数字输入 | 点号连写 `12.53.12.45`、空格/逗号分隔、折线 6 值、数量不符拒绝 | 四项全通过 |
-| 21 | 坐标轴与光标读数 | X 轴沿 y=0 整行可测出灰线，鼠标移入后光标旁出现深色读数文字 | 轴线 391 px、读数深色像素 53 px |
-| 22 | 轴刻度自适应 | 比例越大步长越小，且步长×比例落在 20~120 px | 0.5→200mm、2→50mm、10→10mm、50→2mm |
-| 23 | 视图平移 | 两次 PanBy 只改原点、比例不变，机床点像素随之整体偏移 | 原点 (196,202)、比例 4 保持 |
-| 24 | CAD 块引用展开 | 同一块被 INSERT 两次（平移、旋转 90° 并放大 2 倍）；图层色由 LAYER 表继承 | 5 图元 / 块 1 个，R16.00@(180.0,90.0)，ByLayer 色已取层色 |
-| 25 | 样条与椭圆采样 | 3 阶 4 点 SPLINE 端点贴合首末控制点，ELLIPSE 半轴 50/25 包围盒正确 | 样条 65 点、端点贴合；椭圆 50.0×25.0 |
-| 26 | DXF 导出往返 | 5 个图元写成 DXF 再读回，图元数与包围盒误差 | 5→5 图元，误差 0.000 mm |
-| 27 | DWG 读写往返 | 5 个图元写成 DWG（头 AC1032）再读回，图元数与包围盒误差 | 5→5 图元，8 KB，误差 0.000 mm |
-| 28 | 块定义导出还原（DXF） | 带 2 处块引用的图元写成 DXF，含 BLOCKS 段与 2 个 INSERT，再读回不变 | BLOCKS 段有、INSERT 2 处、读回 5 图元 / 块 1 个，R16.00 |
-| 29 | 块还原与角度往返（DWG） | 块实例（平移 100,50、放大 2 倍、旋转 90°）写成 DWG 再读回，块与圆弧角度还原 | 块 1 个 / INSERT 1 处；直线 (100,50)→(100,70)，圆弧 R10 90°→180° |
-| 30 | Document load clears undo and view ops stay clean | 打开/新建清空撤销栈；适应/缩放/点击画布不置脏；菜单含"打开 CAD 图纸…" | 全部 True |
-| 31 | Input box Delete and Ctrl+Z stay in textbox | 坐标输入框聚焦时 Delete / Ctrl+Z 不误删或撤销画布图元；切回画布后生效 | 全部 True |
-| 32 | Block insert unit scaling and base point | 英寸制块引用的插入点/阵列间距按单位换算，且扣除块基点偏移 | L0=(254.0,508.0)→(279.4,508.0) |
-| 33 | Block transform mirrored arc and rotated ellipse | Y 镜像/双负缩放/X 镜像圆弧角度正确；非均匀缩放圆旋转 90° 朝向正确 | yMir=270..360, xyNeg=180..270, ell=(10.0,20.0) |
-| 34 | Enclosing circle tangent label | 新圆包住旧圆相切时正确提示"内切" | R=15.00，内切 |
-| 35 | Arc input sweep normalization and narrow split layout | 圆弧终角超 360° 规约到 `(0, 360]`；窄窗口分项模式不遮挡添加按钮 | sw720=360.0, sw450=90.0, maxBoxRight=544 |
-| 36 | Arc exact bounds, selection handles, and YFlip=false rectangle | 浅圆弧取精确极值包围盒；选中圆弧画夹点；`YFlip=false` 下矩形正常绘制 | bounds=(-8.72..8.72,99.62..100.00), handlesBlue=72 |
-| 37 | Block count excludes anonymous blocks | 块定义计数过滤 `*D*` / `*U*` 等匿名块 | BlockCount=1 |
+```powershell
+& "<VS>\Common7\IDE\Extensions\TestPlatform\vstest.console.exe" `
+  "tests\UpperComputer.Tests\bin\x86\Debug\UpperComputer.Tests.dll" /Platform:x86
+```
 
-第 9、10、12、15~17、36 项用 `TestCanvas`（继承 `CanvasPanel`），第 30~31 项用 `TestMainForm`（继承 `MainForm`）在无人工点按环境下驱动。
+当前共 14 个测试类、38 项测试（全部 PASS）：
+
+| 测试类 | 覆盖范围 | 用例数 |
+| --- | --- | --- |
+| `Services/PmacServiceTests` | `MockPmacService` 连接与状态读取 | 2 |
+| `Services/CoordinateMapperTests` | 像素 ↔ 机床坐标映射往返精度 | 1 |
+| `Services/DxfParserTests` | DXF 基础实体识别、块引用展开与图层继承、样条/椭圆采样 | 4 |
+| `Services/DwgParserTests` | 机械标注过滤、英寸制块单位/基点/阵列缩放、具名块计数排除匿名块 | 3 |
+| `Services/CadRoundTripTests` | DXF/DWG 导出往返、DXF 块结构还原、DWG 块与圆弧角度往返 | 4 |
+| `Services/ShapeTransformTests` | 镜像圆弧角度翻转与非均匀缩放圆旋转朝向 | 1 |
+| `Services/ShapeFileTests` | `.ucg` 工程文件读写往返 | 1 |
+| `Services/NcProgramWriterTests` | PMAC 运动程序生成与路径长度计算 | 1 |
+| `Services/GeometryAdvisorTests` | 外切吸附、内切标注、水平/竖直共线延长线吸附 | 3 |
+| `Ui/CanvasDrawingTests` | 直线/圆/折线交互绘制、三点定弧、矩形绘制、五类图元入图与 Id 前缀 | 4 |
+| `Ui/CanvasSnapTests` | 开启网格时优先端点吸附与标记居中、直接点击吸附、折线闭合与提示清理 | 2 |
+| `Ui/CanvasViewAndRenderingTests` | 适应窗口居中、未完成预览渲染、坐标轴与读数、刻度自适应、平移、浅圆弧包围盒/夹点/`YFlip=false` 矩形 | 6 |
+| `Ui/CoordinateInputPanelTests` | 五类图元数值构造与非法参数拒绝、纯数字连写与多分隔符解析、圆弧终角规约与窄窗口分项布局 | 3 |
+| `Ui/MainFormTests` | 载入/新建清撤销栈与视图操作不置脏、输入框 Delete/Ctrl+Z 快捷键隔离、生产界面不暴露自检控件 | 3 |
+
+UI 测试类统一标注 `[STATestClass]`，通过 `Helpers/TestCanvas` 与 `Helpers/TestMainForm` 在无人工点按环境下驱动。
 
 ---
 
@@ -153,37 +143,44 @@ $p.ExitCode
 ## 6. 目录结构
 
 ```
-UpperComputer/
-├─ Program.cs                 入口：GUI / --selftest / --parse / --nc / --dxf / --dwg / --open / --shot
-├─ Models/
-│  ├─ GeoPoint / GeoShape / LineShape / CircleShape / RectangleShape / ArcShape / PolylineShape
-│  ├─ BlockRef                块实例参数（块名、插入点、比例、旋转、图元数）
-│  ├─ MapConfig               映射参数（原点、比例、Y 翻转）
-│  └─ MachineStatus           下位机状态（X/Y/回零/报警）
-├─ Services/
-│  ├─ IPmacService / MockPmacService / PmacPcommService   通信三层
-│  ├─ ICadParser / MockCadParser                         解析接口与 Mock
-│  ├─ CadFileParser           按扩展名分派 dwg / dxf / ucg 的统一入口
-│  ├─ DxfParser               DXF 解析（经 ACadSharp 读取并复用 DwgParser 映射）
-│  ├─ DwgParser               DWG 解析与统一实体映射（ACadSharp，R14~2018，含机械标注过滤）
-│  ├─ DxfWriter               图元 → 毫米制 ASCII DXF（AC1032，经 ACadSharp，含块还原）
-│  ├─ DwgWriterEx             图元 → DWG（AC1032 二进制，经 ACadSharp，含块还原）
-│  ├─ ShapeTransform          块内实体的正 / 逆变换（DXF、DWG、导出共用）
-│  ├─ BlockBuilder            导出前按块实例分组、筛可还原实例
-│  ├─ IMapper / CoordinateMapper                         像素 ↔ 机床坐标
-│  ├─ GeometryAdvisor         端点吸附、边上吸附、共线判断、圆相切判定
-│  ├─ ShapeFile               .ucg 工程读写（DataContractJson）
-│  └─ NcProgramWriter         图元 → PMAC 运动程序
-├─ Ui/
-│  ├─ CanvasPanel.cs          双缓冲画布：绘制、预览、拾取、缩放平移、撤销栈
-│  ├─ CoordinateInputPanel.cs 底部常驻单行输入条（纯数字连写 + 分项两种 UI，非模态）
-│  ├─ MainForm.cs             业务逻辑、事件绑定、脏标记与关闭询问
-│  └─ MainForm.Designer.cs    控件布局（手写，无 resx 依赖）
-├─ Tests/SelfTest.cs          37 项自检 + TestCanvas / TestMainForm 自动化验证
-├─ Samples/sample.dxf         验收用样图（四类基础 DXF 实体）
-├─ Samples/blocks.dxf         块引用 + 样条 + 椭圆的验收样图
-├─ Samples/sample.dwg         真实 DWG 验收样图（AutoCAD 2018，164 几何图元 / 7 个具名块 / 12 处引用）
-├─ Samples/demo.ucg           含矩形的工程示例
+UpperComputer.sln
+├─ src/UpperComputer/
+│  ├─ UpperComputer.csproj       生产工程（WinExe，net48，x86，不引用任何测试包）
+│  ├─ Properties/AssemblyInfo.cs 含 InternalsVisibleTo("UpperComputer.Tests")
+│  ├─ Program.cs                 入口：GUI / --parse / --nc / --dxf / --dwg / --open / --shot
+│  ├─ Models/
+│  │  ├─ GeoPoint / GeoShape / LineShape / CircleShape / RectangleShape / ArcShape / PolylineShape
+│  │  ├─ BlockRef                块实例参数（块名、插入点、比例、旋转、图元数）
+│  │  ├─ MapConfig               映射参数（原点、比例、Y 翻转）
+│  │  └─ MachineStatus           下位机状态（X/Y/回零/报警）
+│  ├─ Services/
+│  │  ├─ IPmacService / MockPmacService / PmacPcommService   通信三层
+│  │  ├─ ICadParser / MockCadParser                         解析接口与 Mock
+│  │  ├─ CadFileParser           按扩展名分派 dwg / dxf / ucg 的统一入口
+│  │  ├─ DxfParser               DXF 解析（经 ACadSharp 读取并复用 DwgParser 映射）
+│  │  ├─ DwgParser               DWG 解析与统一实体映射（ACadSharp，R14~2018，含机械标注过滤）
+│  │  ├─ DxfWriter               图元 → 毫米制 ASCII DXF（AC1032，经 ACadSharp，含块还原）
+│  │  ├─ DwgWriterEx             图元 → DWG（AC1032 二进制，经 ACadSharp，含块还原）
+│  │  ├─ ShapeTransform          块内实体的正 / 逆变换（DXF、DWG、导出共用）
+│  │  ├─ BlockBuilder            导出前按块实例分组、筛可还原实例
+│  │  ├─ IMapper / CoordinateMapper                         像素 ↔ 机床坐标
+│  │  ├─ GeometryAdvisor         端点吸附、边上吸附、共线判断、圆相切判定
+│  │  ├─ ShapeFile               .ucg 工程读写（DataContractJson）
+│  │  └─ NcProgramWriter         图元 → PMAC 运动程序
+│  └─ Ui/
+│     ├─ CanvasPanel.cs          双缓冲画布：绘制、预览、拾取、缩放平移、撤销栈
+│     ├─ CoordinateInputPanel.cs 底部常驻单行输入条（纯数字连写 + 分项两种 UI，非模态）
+│     ├─ MainForm.cs             业务逻辑、事件绑定、脏标记与关闭询问
+│     └─ MainForm.Designer.cs    控件布局（手写，无 resx 依赖）
+├─ tests/UpperComputer.Tests/
+│  ├─ UpperComputer.Tests.csproj 独立 MSTest 测试工程（不进入生产产物）
+│  ├─ Helpers/                   TestCanvas / TestMainForm / CadTestFixtures / TempDirectory
+│  ├─ Services/                  9 个服务层测试类
+│  └─ Ui/                        5 个 WinForms 界面交互测试类（[STATestClass]）
+├─ Samples/sample.dxf            验收用样图（四类基础 DXF 实体）
+├─ Samples/blocks.dxf            块引用 + 样条 + 椭圆的验收样图
+├─ Samples/sample.dwg            真实 DWG 验收样图（AutoCAD 2018，164 几何图元 / 7 个具名块 / 12 处引用）
+├─ Samples/demo.ucg              含矩形的工程示例
 └─ lib/
    ├─ Interop.PCOMMSERVERLib.dll / Interop.PMACServerLib.dll   PcommServer 互操作
    └─ dwg/  ACadSharp.dll 及 System.Memory / Buffers / Numerics.Vectors / Runtime.CompilerServices.Unsafe
@@ -209,11 +206,11 @@ UpperComputer/
 10. **脏标记只认"有图元的变更"**。`SetShapes`/载入期间用 `_loading` 抑制置脏，避免"打开文件就算修改"；`HasUnsavedChanges` 再叠加"图元数 > 0"，所以刚启动的空画布、或画完又清空的画布都不会弹保存询问。
 14. **块引用先"就地展开"再入图**。`INSERT` 不引入新的图元类型：解析器把块内实体按"先缩放、再旋转、最后平移"变换成普通图元并入结果，所以后续的拾取、导出、撤销对块引用一视同仁。均匀缩放的圆和圆弧保持原类型（只改圆心与半径、角度加旋转量），非均匀缩放时退化为椭圆折线；矩形旋转后不再是轴对齐矩形，也改写成闭合折线。嵌套深度限制 4 层，防自引用死循环。
 15. **样条只借"采样"这一条路**。`SPLINE` 用 de Boor 递推求值（有权重时走齐次坐标 `(wx, wy, w)`，最后除权重），在参数域上取 32~400 个点直接变成折线；`ELLIPSE` 同理按参数角采样。这样整个程序内部只有 5 种图元，画布、路径长度、PMAC 导出都不需要知道"什么是 NURBS"。
-16. **导出即"可回灌"**。`DxfWriter` 与 `DwgWriterEx` 共用 `DwgWriterEx.BuildDocument` 经 ACadSharp 写出 AC1032（`$INSUNITS=4` 毫米），仅输出 `LINE / CIRCLE / ARC / LWPOLYLINE` 与可还原的 `BLOCK + INSERT`，矩形按闭合多段线写盘，所以导出的图纸既能被 AutoCAD 打开继续编辑，也能被本程序原样读回（自检第 26~29 项包围盒误差 0.000 mm）。
+16. **导出即"可回灌"**。`DxfWriter` 与 `DwgWriterEx` 共用 `DwgWriterEx.BuildDocument` 经 ACadSharp 写出 AC1032（`$INSUNITS=4` 毫米），仅输出 `LINE / CIRCLE / ARC / LWPOLYLINE` 与可还原的 `BLOCK + INSERT`，矩形按闭合多段线写盘，所以导出的图纸既能被 AutoCAD 打开继续编辑，也能被本程序原样读回（`CadRoundTripTests` 校验包围盒误差为 0）。
 17. **第三方库挡在解析器内部**。DXF 与 DWG 均由 ACadSharp 读取并复用 `DwgParser.ParseDocument`，但 `ACadSharp` 的类型一个都不外泄：对外只产出统一的 `GeoShape`，块变换抽到 `ShapeTransform`。这样"同一张图存成 DXF 还是 DWG"对画布、拾取、导出、撤销都没有差别，也不会把第三方类型扩散到业务代码里。
 18. **适应窗口的下限按真实图纸定**。`FitToView` 原来把比例钳在 `0.05 px/mm`（防缩没），结果打开横跨 10 万毫米的工厂图纸时只能看到中间一小块；下限改成 `0.001 px/mm` 后整张图能完整落进视口，刻度算法会自动退到 20000 mm 一档。
 19. **块引用"进来摊平、出去复原"**。解析时块实例的 `Tx/Ty/Sx/Sy/Rot` 记在共享的 `BlockRef` 上（同一实例的图元指向同一个对象，等于天然分组），画布只认摊平后的普通图元；导出时 `BlockBuilder` 按 `BlockRef` 分组、核对图元数，再用逆变换把图元送回块坐标系，写成 BLOCK + INSERT。判据不满足（非均匀缩放、负缩放镜像、用户删过块内图元）就老实散写——结构可以不保留，几何不能错。
-20. **角度单位只有一处换算**。ACadSharp 内部是弧度，画布是度，`DwgParser`/`DwgWriterEx` 各在读写边界换算一次，`ShapeTransform` 内部一律度。曾经漏掉这层换算，表现是"弧全变成几度的钩子、旋转块整体错位"，看着像图形丢失；自检第 26 项用"块内一段 0°→90° 弧 + 90° 旋转"专门守这条线。
+20. **角度单位只有一处换算**。ACadSharp 内部是弧度，画布是度，`DwgParser`/`DwgWriterEx` 各在读写边界换算一次，`ShapeTransform` 内部一律度。曾经漏掉这层换算，表现是"弧全变成几度的钩子、旋转块整体错位"，看着像图形丢失；`CadRoundTripTests.DwgBlockExport_RestoresInsertAndArcAngles` 用"块内一段 0°→90° 弧 + 90° 旋转"专门守这条线。
 
 ---
 
@@ -234,7 +231,7 @@ UpperComputer/
 | 诊断 | `--parse` 会打印"格式版本、具名块定义数、块引用数、未识别/过滤实体明细"，一眼看出图纸导入情况 |
 | 加密/损坏 | 抛中文提示，建议另存 DXF |
 
-**角度单位**：ACadSharp 内部一律用**弧度**（`Arc.StartAngle`、`Insert.Rotation`、`Hatch` 椭圆参数都是），而本程序画布用度。两个方向各换算一次，写盘/读盘往返后角度误差为 0（自检第 29 项专门守这条线）。
+**角度单位**：ACadSharp 内部一律用**弧度**（`Arc.StartAngle`、`Insert.Rotation`、`Hatch` 椭圆参数都是），而本程序画布用度。两个方向各换算一次，写盘/读盘往返后角度误差为 0（由 `CadRoundTripTests` 回归校验）。
 
 实测：`Samples\sample.dwg`（AutoCAD 2018，1.03 MB，英寸制）解析出 **164 个加工几何图元、7 个具名块定义、12 处块引用**（过滤掉 102 个标注/文字/三维实体等非加工项），往返导出 DXF/DWG 图元数与包围盒误差均为 0。
 
@@ -245,7 +242,7 @@ UpperComputer/
 
 **块结构会保留**：解析时每个块实例的插入点、比例、旋转记在 `BlockRef` 上（同一实例的图元共享一个对象）。导出前按实例分组，数量对得上就用 `ShapeTransform.Reverse` 把图元逆变换回块坐标系，写成 BLOCK 定义 + INSERT，所以在 AutoCAD 里打开仍能用块编辑器统一改。不满足条件的实例（非均匀缩放、负数镜像、图元被删改）自动退回散实体，宁可不保留结构，也不让任何一段几何错位。
 
-两条出口都能被本程序原样读回（自检第 26~29 项，包围盒误差均为 0.000 mm），AutoCAD、中望 CAD、CAXA、DraftSight 均可直接打开。
+两条出口都能被本程序原样读回（`CadRoundTripTests` 往返校验通过），AutoCAD、中望 CAD、CAXA、DraftSight 均可直接打开。
 
 ### 8.3 明确不支持
 

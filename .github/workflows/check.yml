@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  build-and-selftest:
+  build-and-test:
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -25,19 +25,29 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Build solution (${{ matrix.configuration }}|x86)
+      - name: Restore and build solution (${{ matrix.configuration }}|x86)
         shell: pwsh
         run: |
-          msbuild UpperComputer.sln /t:Build /p:Configuration=${{ matrix.configuration }} /p:Platform=x86 /m /nologo /v:minimal
+          msbuild UpperComputer.sln /restore /t:Rebuild /p:Configuration=${{ matrix.configuration }} /p:Platform=x86 /m /nologo /v:minimal
 
-      - name: Run self-test (${{ matrix.configuration }})
+      - name: Run unit and UI tests (${{ matrix.configuration }}|x86)
         shell: pwsh
         run: |
-          $exe = "bin\x86\${{ matrix.configuration }}\UpperComputer.exe"
-          $out = "selftest-${{ matrix.configuration }}.txt"
-          & $exe --selftest $out
-          $code = $LASTEXITCODE
-          if (Test-Path $out) {
-            Get-Content $out -Encoding UTF8
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -property installationPath
+          $vstest = Join-Path $vsPath "Common7\IDE\Extensions\TestPlatform\vstest.console.exe"
+          $testDll = "tests\UpperComputer.Tests\bin\x86\${{ matrix.configuration }}\UpperComputer.Tests.dll"
+          & $vstest $testDll /Platform:x86 /Logger:"console;verbosity=normal"
+          exit $LASTEXITCODE
+
+      - name: Verify production output excludes test assemblies (${{ matrix.configuration }})
+        shell: pwsh
+        run: |
+          $prodDir = "src\UpperComputer\bin\x86\${{ matrix.configuration }}"
+          if (-not (Test-Path (Join-Path $prodDir "UpperComputer.exe"))) {
+            throw "Missing production executable in $prodDir"
           }
-          exit $code
+          $leaked = Get-ChildItem $prodDir -File | Where-Object { $_.Name -match 'Test|MSTest|vstest' }
+          if ($leaked) {
+            throw "Unexpected test files in production output: $($leaked.Name -join ', ')"
+          }

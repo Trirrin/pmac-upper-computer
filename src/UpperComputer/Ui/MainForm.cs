@@ -5,15 +5,12 @@ using System.IO;
 using System.Windows.Forms;
 using UpperComputer.Models;
 using UpperComputer.Services;
-using UpperComputer.Tests;
 
 namespace UpperComputer.Ui
 {
     public partial class MainForm : Form
     {
         private readonly IPmacService _service;
-        private readonly ICadParser _parser;
-        private readonly IMapper _mapper;
         private string _projectPath;
         private string _toolHint = "就绪";
         private bool _dirty;
@@ -24,11 +21,9 @@ namespace UpperComputer.Ui
         {
             InitializeComponent();
 
-            // 通信层默认 Mock，接板时替换为 PmacPcommService；图形解析使用真实 DXF 解析器。
+            // Default to MockPmacService until connected to PMAC hardware via PmacPcommService.
             _service = new MockPmacService();
-            _parser = new DxfParser();
-            _mapper = new CoordinateMapper(new MapConfig());
-            canvasPanel1.Mapper = (CoordinateMapper)_mapper;
+            canvasPanel1.Mapper = new CoordinateMapper(new MapConfig());
             canvasPanel1.SelectionChanged += CanvasSelectionChanged;
             canvasPanel1.ShapesChanged += CanvasShapesChanged;
             canvasPanel1.HintChanged += CanvasHintChanged;
@@ -493,13 +488,6 @@ namespace UpperComputer.Ui
             btnDisconnect.Enabled = false;
             SetMotionMenuEnabled(false);
             UpdateUi(_service.GetStatus());
-        }
-
-        private void btnSelfTest_Click(object sender, EventArgs e)
-        {
-            List<SelfTestResult> results = SelfTest.Run(_service, _parser, _mapper);
-            MessageBox.Show(SelfTest.Format(results), "自检结果",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)

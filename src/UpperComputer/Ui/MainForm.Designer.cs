@@ -46,9 +46,6 @@ namespace UpperComputer.Ui
         private ToolStripMenuItem jogMinusToolStripMenuItem;
         private ToolStripMenuItem stopToolStripMenuItem;
 
-        private ToolStripMenuItem helpToolStripMenuItem;
-        private ToolStripMenuItem selfTestToolStripMenuItem;
-
         private ToolStrip toolStrip1;
         private ToolStripButton btnSelect;
         private ToolStripButton btnLine;
@@ -66,7 +63,6 @@ namespace UpperComputer.Ui
         private ToolStripButton btnDisconnect;
         private ToolStripButton btnOpen;
         private ToolStripButton btnSave;
-        private ToolStripButton btnSelfTest;
 
         private CanvasPanel canvasPanel1;
         private CoordinateInputPanel inputPanel1;
@@ -136,8 +132,6 @@ namespace UpperComputer.Ui
             this.jogPlusToolStripMenuItem = new ToolStripMenuItem();
             this.jogMinusToolStripMenuItem = new ToolStripMenuItem();
             this.stopToolStripMenuItem = new ToolStripMenuItem();
-            this.helpToolStripMenuItem = new ToolStripMenuItem();
-            this.selfTestToolStripMenuItem = new ToolStripMenuItem();
             this.toolStrip1 = new ToolStrip();
             this.btnSelect = new ToolStripButton();
             this.btnLine = new ToolStripButton();
@@ -155,7 +149,6 @@ namespace UpperComputer.Ui
             this.btnDisconnect = new ToolStripButton();
             this.btnOpen = new ToolStripButton();
             this.btnSave = new ToolStripButton();
-            this.btnSelfTest = new ToolStripButton();
             this.canvasPanel1 = new CanvasPanel();
             this.inputPanel1 = new CoordinateInputPanel();
             this.grpInfo = new GroupBox();
@@ -180,8 +173,7 @@ namespace UpperComputer.Ui
                 this.fileToolStripMenuItem,
                 this.editToolStripMenuItem,
                 this.viewToolStripMenuItem,
-                this.motionToolStripMenuItem,
-                this.helpToolStripMenuItem
+                this.motionToolStripMenuItem
             });
             this.menuStrip1.Location = new Point(0, 0);
             this.menuStrip1.Size = new Size(1180, 25);
@@ -317,15 +309,6 @@ namespace UpperComputer.Ui
             this.jogMinusToolStripMenuItem.Text = "点动 -";
             this.stopToolStripMenuItem.Text = "停止";
 
-            // 帮助
-            this.helpToolStripMenuItem.Text = "帮助";
-            this.helpToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
-            {
-                this.selfTestToolStripMenuItem
-            });
-            this.selfTestToolStripMenuItem.Text = "自检";
-            this.selfTestToolStripMenuItem.Click += new System.EventHandler(this.btnSelfTest_Click);
-
             // 工具条
             this.toolStrip1.Dock = DockStyle.Left;
             this.toolStrip1.GripStyle = ToolStripGripStyle.Hidden;
@@ -347,8 +330,7 @@ namespace UpperComputer.Ui
                 this.btnConnect,
                 this.btnDisconnect,
                 this.btnOpen,
-                this.btnSave,
-                this.btnSelfTest
+                this.btnSave
             });
             this.btnSelect.Text = "选择";
             this.btnSelect.Tag = "Select";
@@ -405,9 +387,6 @@ namespace UpperComputer.Ui
             this.btnSave.Text = "保存";
             this.btnSave.DisplayStyle = ToolStripItemDisplayStyle.Text;
             this.btnSave.Click += new System.EventHandler(this.btnSave_Click);
-            this.btnSelfTest.Text = "自检";
-            this.btnSelfTest.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            this.btnSelfTest.Click += new System.EventHandler(this.btnSelfTest_Click);
 
             // 画布
             this.canvasPanel1.Dock = DockStyle.Fill;

@@ -1150,7 +1150,7 @@ namespace UpperComputer.Ui
             return TickStepFor(Mapper.Config.Scale, targetPx);
         }
 
-        /// <summary>给定比例（px/mm）与目标像素间距，返回刻度步长（mm）。公开以便自检直接断言。</summary>
+        /// <summary>Returns the axis tick step in mm for a given px/mm scale and target pixel spacing.</summary>
         public static double TickStepFor(double scale, double targetPx)
         {
             double s = Math.Max(scale, 1e-9);

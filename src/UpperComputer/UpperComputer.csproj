@@ -37,36 +37,36 @@
     <Reference Include="Interop.PCOMMSERVERLib, Version=1.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
       <EmbedInteropTypes>False</EmbedInteropTypes>
-      <HintPath>lib\Interop.PCOMMSERVERLib.dll</HintPath>
+      <HintPath>..\..\lib\Interop.PCOMMSERVERLib.dll</HintPath>
     </Reference>
     <Reference Include="Interop.PMACSERVERLib, Version=1.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
       <EmbedInteropTypes>False</EmbedInteropTypes>
-      <HintPath>lib\Interop.PMACSERVERLib.dll</HintPath>
+      <HintPath>..\..\lib\Interop.PMACSERVERLib.dll</HintPath>
     </Reference>
     <Reference Include="ACadSharp">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>lib\dwg\ACadSharp.dll</HintPath>
+      <HintPath>..\..\lib\dwg\ACadSharp.dll</HintPath>
       <Private>True</Private>
     </Reference>
     <Reference Include="System.Memory">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>lib\dwg\System.Memory.dll</HintPath>
+      <HintPath>..\..\lib\dwg\System.Memory.dll</HintPath>
       <Private>True</Private>
     </Reference>
     <Reference Include="System.Buffers">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>lib\dwg\System.Buffers.dll</HintPath>
+      <HintPath>..\..\lib\dwg\System.Buffers.dll</HintPath>
       <Private>True</Private>
     </Reference>
     <Reference Include="System.Numerics.Vectors">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>lib\dwg\System.Numerics.Vectors.dll</HintPath>
+      <HintPath>..\..\lib\dwg\System.Numerics.Vectors.dll</HintPath>
       <Private>True</Private>
     </Reference>
     <Reference Include="System.Runtime.CompilerServices.Unsafe">
       <SpecificVersion>False</SpecificVersion>
-      <HintPath>lib\dwg\System.Runtime.CompilerServices.Unsafe.dll</HintPath>
+      <HintPath>..\..\lib\dwg\System.Runtime.CompilerServices.Unsafe.dll</HintPath>
       <Private>True</Private>
     </Reference>
     <Reference Include="Microsoft.CSharp" />
@@ -79,6 +79,7 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Models\GeoPoint.cs" />
     <Compile Include="Models\GeoShape.cs" />
@@ -117,7 +118,6 @@
     <Compile Include="Ui\CoordinateInputPanel.cs">
       <SubType>Component</SubType>
     </Compile>
-    <Compile Include="Tests\SelfTest.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

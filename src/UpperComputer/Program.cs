@@ -6,7 +6,6 @@ using System.Text;
 using System.Windows.Forms;
 using UpperComputer.Models;
 using UpperComputer.Services;
-using UpperComputer.Tests;
 using UpperComputer.Ui;
 
 namespace UpperComputer
@@ -19,11 +18,6 @@ namespace UpperComputer
             if (args.Length > 0)
             {
                 string cmd = args[0].ToLowerInvariant();
-                if (cmd == "--selftest")
-                {
-                    Environment.ExitCode = RunSelfTest(args.Length > 1 ? args[1] : null);
-                    return;
-                }
                 if (cmd == "--parse" && args.Length >= 3)
                 {
                     Environment.ExitCode = RunParse(args[1], args[2]);
@@ -122,17 +116,6 @@ namespace UpperComputer
             timer.Start();
             Application.Run(form);
             return File.Exists(outPath) ? 0 : 2;
-        }
-
-        private static int RunSelfTest(string outPath)        {
-            List<SelfTestResult> results = SelfTest.Run(
-                new MockPmacService(), new DxfParser(), new CoordinateMapper(new MapConfig()));
-            string text = SelfTest.Format(results);
-            if (!string.IsNullOrEmpty(outPath))
-            {
-                File.WriteAllText(outPath, text, Encoding.UTF8);
-            }
-            return SelfTest.AllPass(results) ? 0 : 1;
         }
 
         private static int RunParse(string dxfPath, string outPath)

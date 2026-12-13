@@ -1,0 +1,120 @@
+using System;
+using System.Linq;
+using System.Reflection;
+using System.Windows.Forms;
+using UpperComputer.Ui;
+
+namespace UpperComputer.Tests.Helpers
+{
+    internal sealed class TestMainForm : MainForm
+    {
+        public void ClickToolbarButton(string text)
+        {
+            ToolStripItem item = FindToolbarButton(text);
+            if (item != null)
+            {
+                item.PerformClick();
+            }
+        }
+
+        public bool HasToolbarButton(string text)
+        {
+            return FindToolbarButton(text) != null;
+        }
+
+        public void ClickMenuItem(string text)
+        {
+            ToolStripMenuItem item = FindMenuItem(text);
+            if (item != null)
+            {
+                item.PerformClick();
+            }
+        }
+
+        public bool HasMenuItem(string text)
+        {
+            return FindMenuItem(text) != null;
+        }
+
+        public bool HasTopLevelMenu(string text)
+        {
+            return MainMenuStrip != null
+                && MainMenuStrip.Items.OfType<ToolStripMenuItem>().Any(item => item.Text == text);
+        }
+
+        public void SimulateCanvasClick()
+        {
+            MethodInfo onMouseClick = typeof(Control).GetMethod(
+                "OnMouseClick", BindingFlags.Instance | BindingFlags.NonPublic);
+            onMouseClick.Invoke(Canvas, new object[]
+            {
+                new MouseEventArgs(MouseButtons.Left, 1, 10, 10, 0)
+            });
+        }
+
+        public TextBox FocusInputTextBox()
+        {
+            CoordinateInputPanel panel = Controls.OfType<CoordinateInputPanel>().FirstOrDefault();
+            if (panel == null)
+            {
+                return null;
+            }
+            panel.FocusFirstBox();
+            return panel.Controls.OfType<TextBox>().FirstOrDefault(t => t.Visible);
+        }
+
+        public bool SendCmdKey(Keys keyData)
+        {
+            Message msg = new Message();
+            msg.HWnd = ActiveControl != null ? ActiveControl.Handle : Handle;
+            msg.Msg = 0x0100; // WM_KEYDOWN
+            msg.WParam = (IntPtr)(keyData & Keys.KeyCode);
+            return ProcessCmdKey(ref msg, keyData);
+        }
+
+        public bool SendKeyDown(Keys keyData)
+        {
+            KeyEventArgs e = new KeyEventArgs(keyData);
+            OnKeyDown(e);
+            return e.Handled;
+        }
+
+        private ToolStripItem FindToolbarButton(string text)
+        {
+            foreach (ToolStrip ts in Controls.OfType<ToolStrip>())
+            {
+                if (ts is MenuStrip || ts is StatusStrip)
+                {
+                    continue;
+                }
+                foreach (ToolStripItem item in ts.Items)
+                {
+                    if (item.Text == text)
+                    {
+                        return item;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private ToolStripMenuItem FindMenuItem(string text)
+        {
+            if (MainMenuStrip == null)
+            {
+                return null;
+            }
+            foreach (ToolStripMenuItem top in MainMenuStrip.Items.OfType<ToolStripMenuItem>())
+            {
+                foreach (ToolStripMenuItem sub in top.DropDownItems.OfType<ToolStripMenuItem>())
+                {
+                    if (sub.Text == text)
+                    {
+                        return sub;
+                    }
+                }
+            }
+            return null;
+        }
+    }
+}
