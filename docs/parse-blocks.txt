@@ -1,0 +1,13 @@
+﻿文件：C:\Users\jiu\Desktop\jiang\UpperComputer\Samples\blocks.dxf
+图元总数：7
+块定义 1 个，未识别实体 0 个
+  Polyline  图层 0    5 个顶点
+  Circle    图层 0    中心(120.0,60.0) R8.00
+  Polyline  图层 0    5 个顶点
+  Circle    图层 0    中心(180.0,90.0) R16.00
+  Polyline  图层 RED  65 个顶点
+  Polyline  图层 0    98 个顶点
+  Line      图层 RED  (-100.0,-100.0)→(-60.0,-100.0)
+统计：直线 1、圆 2、圆弧 0、折线 4、矩形 0
+包围盒：X -100.00~200.00　Y -145.00~130.00
+路径长度：1577.40 mm

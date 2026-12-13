@@ -1,0 +1,654 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+using UpperComputer.Models;
+using UpperComputer.Services;
+using UpperComputer.Tests;
+
+namespace UpperComputer.Ui
+{
+    public partial class MainForm : Form
+    {
+        private readonly IPmacService _service;
+        private readonly ICadParser _parser;
+        private readonly IMapper _mapper;
+        private string _projectPath;
+        private string _toolHint = "就绪";
+        private bool _dirty;
+        private bool _loading;
+        private const string BaseTitle = "上位机数控工艺软件";
+
+        public MainForm()
+        {
+            InitializeComponent();
+
+            // 通信层默认 Mock，接板时替换为 PmacPcommService；图形解析使用真实 DXF 解析器。
+            _service = new MockPmacService();
+            _parser = new DxfParser();
+            _mapper = new CoordinateMapper(new MapConfig());
+            canvasPanel1.Mapper = (CoordinateMapper)_mapper;
+            canvasPanel1.SelectionChanged += CanvasSelectionChanged;
+            canvasPanel1.ShapesChanged += CanvasShapesChanged;
+            canvasPanel1.HintChanged += CanvasHintChanged;
+            canvasPanel1.NoticeChanged += CanvasNoticeChanged;
+            inputPanel1.ShapeReady += InputPanelShapeReady;
+            inputPanel1.Message += InputPanelMessage;
+
+            timer1.Start();
+            _loading = true;
+            UpdateUi(_service.GetStatus());
+            SetMotionMenuEnabled(false);
+            SelectTool(ToolMode.Select);
+            canvasPanel1.ResetView();
+            CanvasShapesChanged();
+            CanvasHintChanged(null);
+            _loading = false;
+            SetDirty(false);
+        }
+
+        // ---------------- 工具切换 ----------------
+
+        private void btnTool_Click(object sender, EventArgs e)
+        {
+            ToolStripButton btn = sender as ToolStripButton;
+            if (btn == null || btn.Tag == null)
+            {
+                return;
+            }
+            ToolMode mode = (ToolMode)Enum.Parse(typeof(ToolMode), btn.Tag.ToString());
+            SelectTool(mode);
+        }
+
+        private void SelectTool(ToolMode mode)
+        {
+            canvasPanel1.Tool = mode;
+            canvasPanel1.Focus();
+            ToolStripButton[] buttons = new ToolStripButton[] { btnSelect, btnLine, btnRectangle, btnCircle, btnArc, btnPolyline };
+            foreach (ToolStripButton b in buttons)
+            {
+                b.Checked = b.Tag != null && b.Tag.ToString() == mode.ToString();
+            }
+            selectToolStripMenuItem.Checked = mode == ToolMode.Select;
+            lineToolStripMenuItem.Checked = mode == ToolMode.Line;
+            rectangleToolStripMenuItem.Checked = mode == ToolMode.Rectangle;
+            circleToolStripMenuItem.Checked = mode == ToolMode.Circle;
+            arcToolStripMenuItem.Checked = mode == ToolMode.Arc;
+            polylineToolStripMenuItem.Checked = mode == ToolMode.Polyline;
+        }
+
+        private void editToolItem_Click(object sender, EventArgs e)
+        {
+            ToolStripMenuItem item = sender as ToolStripMenuItem;
+            if (item == null || item.Tag == null)
+            {
+                return;
+            }
+            SelectTool((ToolMode)Enum.Parse(typeof(ToolMode), item.Tag.ToString()));
+        }
+
+        // ---------------- 画布事件 ----------------
+
+        private void CanvasSelectionChanged()
+        {
+            GeoShape s = canvasPanel1.Selected;
+            tsslHint.Text = s == null
+                ? "未选中图元"
+                : string.Format("已选中 {0}　图层 {1}", s.Type, s.Layer);
+            btnDelete.Enabled = s != null;
+            deleteToolStripMenuItem.Enabled = s != null;
+        }
+
+        private void CanvasShapesChanged()
+        {
+            string text = string.Format("图元 {0}", canvasPanel1.Shapes.Count);
+            tsslCount.Text = text;
+            lblCount.Text = canvasPanel1.Shapes.Count.ToString();
+            btnUndo.Enabled = canvasPanel1.CanUndo;
+            undoTooStripMenuItem.Enabled = canvasPanel1.CanUndo;
+            lblScale.Text = canvasPanel1.Mapper.Config.Scale.ToString("F2") + " px/mm";
+            if (!_loading)
+            {
+                SetDirty(true);
+            }
+        }
+
+        /// <summary>脏标记与标题星号：关闭时据此决定是否询问保存。</summary>
+        private void SetDirty(bool dirty)
+        {
+            _dirty = dirty;
+            string name = string.IsNullOrEmpty(_projectPath) ? BaseTitle : BaseTitle + " - " + Path.GetFileName(_projectPath);
+            Text = dirty ? name + " *" : name;
+        }
+
+        /// <summary>只有"有图元且被改过"才算需要提示保存；空白画布永远不打扰用户。</summary>
+        private bool HasUnsavedChanges
+        {
+            get { return _dirty && canvasPanel1.Shapes.Count > 0; }
+        }
+
+        private void CanvasHintChanged(string hint)
+        {
+            if (string.IsNullOrEmpty(hint))
+            {
+                return;
+            }
+            _toolHint = hint;
+            if (string.IsNullOrEmpty(canvasPanel1.Notice))
+            {
+                tsslHint.Text = hint;
+            }
+        }
+
+        private void CanvasNoticeChanged(string notice)
+        {
+            tsslHint.Text = string.IsNullOrEmpty(notice) ? _toolHint : "提示：" + notice;
+        }
+
+        /// <summary>操作结果 / 输入错误：底部状态栏已隐藏，改在画布右下提示牌上停留 3 秒。</summary>
+        private void SetAlarm(string text)
+        {
+            tsslAlarm.Text = text;
+            canvasPanel1.FlashNotice(text);
+        }
+
+        private void canvasPanel1_MouseMove(object sender, MouseEventArgs e)
+        {
+            GeoPoint m = canvasPanel1.Mapper.PixelToMachine(new GeoPoint(e.X, e.Y));
+            tsslCoord.Text = string.Format("X={0:F2}  Y={1:F2}", m.X, m.Y);
+        }
+
+        private void canvasPanel1_MouseClick(object sender, MouseEventArgs e)
+        {
+            CanvasShapesChanged();        }
+
+        // ---------------- 文件 ----------------
+
+        private void newToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (HasUnsavedChanges && !ConfirmDiscard())
+            {
+                return;
+            }
+            _loading = true;
+            canvasPanel1.ClearAll();
+            _loading = false;
+            _projectPath = null;
+            SetDirty(false);
+        }
+
+        private void btnOpen_Click(object sender, EventArgs e)
+        {
+            if (HasUnsavedChanges && !ConfirmDiscard())
+            {
+                return;
+            }
+            using (OpenFileDialog dlg = new OpenFileDialog())
+            {
+                dlg.Title = "打开图形文件";
+                dlg.Filter = "CAD 图纸|*.dwg;*.dxf|DWG 图纸|*.dwg|DXF 图纸|*.dxf|工程文件|*.ucg|所有文件|*.*";
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                try
+                {
+                    _loading = true;
+                    if (string.Equals(Path.GetExtension(dlg.FileName), ShapeFile.Extension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        canvasPanel1.SetShapes(ShapeFile.Load(dlg.FileName));
+                        _projectPath = dlg.FileName;
+                    }
+                    else
+                    {
+                        List<GeoShape> shapes = CadFileParser.Parse(dlg.FileName);
+                        canvasPanel1.SetShapes(shapes);
+                        _projectPath = null;
+                    }
+                    canvasPanel1.FitToView();
+                    _loading = false;
+                    SetAlarm(string.Format("已导入 {0} 个图元", canvasPanel1.Shapes.Count));
+                    CanvasShapesChanged();
+                    SetDirty(false);
+                }
+                catch (Exception ex)
+                {
+                    _loading = false;
+                    MessageBox.Show(ex.Message, "导入失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        private void btnSave_Click(object sender, EventArgs e)
+        {
+            if (string.IsNullOrEmpty(_projectPath))
+            {
+                SaveAs();
+                return;
+            }
+            SaveProject(_projectPath);
+        }
+
+        private void saveAsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            SaveAs();
+        }
+
+        private bool SaveAs()
+        {
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "保存工程";
+                dlg.Filter = "工程文件|*.ucg";
+                dlg.FileName = "drawing" + ShapeFile.Extension;
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return false;
+                }
+                return SaveProject(dlg.FileName);
+            }
+        }
+
+        private bool SaveProject(string path)
+        {
+            try
+            {
+                ShapeFile.Save(path, canvasPanel1.Shapes);
+                _projectPath = path;
+                SetDirty(false);
+                SetAlarm("已保存 " + Path.GetFileName(path));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+
+        /// <summary>保存当前工程；无路径时另存为。返回 false 表示用户取消或保存失败。</summary>
+        private bool SaveCurrent()
+        {
+            return string.IsNullOrEmpty(_projectPath) ? SaveAs() : SaveProject(_projectPath);
+        }
+
+        /// <summary>有未保存修改时的二次确认：返回 false 表示用户取消当前操作。</summary>
+        private bool ConfirmDiscard()
+        {            DialogResult r = MessageBox.Show("当前图形尚未保存，是否保存？", "未保存的修改",
+                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (r == DialogResult.Cancel)
+            {
+                return false;
+            }
+            if (r == DialogResult.No)
+            {
+                return true;
+            }
+            return SaveAs();
+        }
+
+        /// <summary>坐标输入条：常驻底部；Ctrl+I 首次聚焦输入框，再按一次收起。</summary>
+        private void inputCoordToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (!inputPanel1.Visible)
+            {
+                inputPanel1.Visible = true;
+                inputPanel1.FocusFirstBox();
+                return;
+            }
+
+            // 已可见：焦点不在输入条上就先聚焦，已在输入条上则收起（不打断画布操作）
+            Control focused = ActiveControl;
+            bool inPanel = focused != null && (focused == inputPanel1 || focused.Parent == inputPanel1);
+            if (!inPanel)
+            {
+                inputPanel1.FocusFirstBox();
+            }
+            else
+            {
+                inputPanel1.Visible = false;
+                canvasPanel1.Focus();
+            }
+        }
+
+        private void InputPanelShapeReady(GeoShape shape)
+        {
+            canvasPanel1.AddShapeCommand(shape);
+            canvasPanel1.Focus();
+            SetAlarm("已按坐标生成 " + GeoShapeName(shape));
+        }
+
+        private void InputPanelMessage(string message)
+        {
+            SetAlarm(message);
+        }
+
+        private static string GeoShapeName(GeoShape s)
+        {
+            switch (s.Type)
+            {
+                case ShapeType.Line: return "直线";
+                case ShapeType.Rectangle: return "矩形";
+                case ShapeType.Circle: return "圆";
+                case ShapeType.Arc: return "圆弧";
+                default: return "折线";
+            }
+        }
+
+        private void exportNcToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (canvasPanel1.Shapes.Count == 0)
+            {
+                MessageBox.Show("当前没有图元可导出。", "导出", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "导出 PMAC 运动程序";
+                dlg.Filter = "PMAC 程序|*.pmc|文本文件|*.txt";
+                dlg.FileName = "part.pmc";
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                string code = NcProgramWriter.Build(canvasPanel1.Shapes, 0.02, 600);
+                File.WriteAllText(dlg.FileName, code, System.Text.Encoding.ASCII);
+                double len = NcProgramWriter.PathLength(canvasPanel1.Shapes, 0.02);
+                SetAlarm(string.Format("已导出，路径长度 {0:F2} mm", len));
+            }
+        }
+
+        private void exportDxfToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (canvasPanel1.Shapes.Count == 0)
+            {
+                MessageBox.Show("当前没有图元可导出。", "导出", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "导出 DXF 图纸（单位毫米，CAD 可直接打开）";
+                dlg.Filter = "DXF 图纸|*.dxf";
+                dlg.FileName = "part.dxf";
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                try
+                {
+                    DxfWriter.Save(dlg.FileName, canvasPanel1.Shapes);
+                    SetAlarm(string.Format("已导出 DXF，共 {0} 个图元", canvasPanel1.Shapes.Count));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("导出失败：" + ex.Message, "导出 DXF", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void exportDwgToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (canvasPanel1.Shapes.Count == 0)
+            {
+                MessageBox.Show("当前没有图元可导出。", "导出", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "导出 DWG 图纸（AutoCAD 2018 格式，单位毫米）";
+                dlg.Filter = "DWG 图纸|*.dwg";
+                dlg.FileName = "part.dwg";
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                try
+                {
+                    Cursor = Cursors.WaitCursor;
+                    DwgWriterEx.Save(dlg.FileName, canvasPanel1.Shapes);
+                    Cursor = Cursors.Default;
+                    SetAlarm(string.Format("已导出 DWG，共 {0} 个图元", canvasPanel1.Shapes.Count));
+                }
+                catch (Exception ex)
+                {
+                    Cursor = Cursors.Default;
+                    MessageBox.Show("导出失败：" + ex.Message, "导出 DWG", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        // ---------------- 编辑与视图 ----------------
+        private void btnUndo_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.Undo();
+            CanvasSelectionChanged();
+        }
+
+        private void btnDelete_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.DeleteSelected();
+        }
+
+        private void clearToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.ClearAll();
+        }
+
+        private void btnFit_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.FitToView();
+            CanvasShapesChanged();
+        }
+
+        private void zoomInToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.Zoom(1.25);
+            CanvasShapesChanged();
+        }
+
+        private void zoomOutToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.Zoom(0.8);
+            CanvasShapesChanged();
+        }
+
+        private void resetViewToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.ResetView();
+            CanvasShapesChanged();
+        }
+
+        private void gridToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.ShowGrid = gridToolStripMenuItem.Checked;
+            canvasPanel1.Invalidate();
+        }
+
+        private void axisToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.ShowAxes = axisToolStripMenuItem.Checked;
+            canvasPanel1.Invalidate();
+        }
+
+        private void readoutToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.ShowMouseReadout = readoutToolStripMenuItem.Checked;
+            canvasPanel1.Invalidate();
+        }
+
+        private void snapToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            canvasPanel1.SnapToGrid = snapToolStripMenuItem.Checked;
+        }
+
+        // ---------------- 通信 ----------------
+
+        private void btnConnect_Click(object sender, EventArgs e)
+        {
+            bool ok = _service.Connect();
+            btnConnect.Enabled = !ok;
+            btnDisconnect.Enabled = ok;
+            SetMotionMenuEnabled(ok);
+            UpdateUi(_service.GetStatus());
+        }
+
+        private void btnDisconnect_Click(object sender, EventArgs e)
+        {
+            _service.Disconnect();
+            btnConnect.Enabled = true;
+            btnDisconnect.Enabled = false;
+            SetMotionMenuEnabled(false);
+            UpdateUi(_service.GetStatus());
+        }
+
+        private void btnSelfTest_Click(object sender, EventArgs e)
+        {
+            List<SelfTestResult> results = SelfTest.Run(_service, _parser, _mapper);
+            MessageBox.Show(SelfTest.Format(results), "自检结果",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private void exitToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            Close();
+        }
+
+        private void timer1_Tick(object sender, EventArgs e)
+        {
+            UpdateUi(_service.GetStatus());
+            canvasPanel1.TickNotice();
+            // 缩放/适应后比例会变，这里顺带刷新，保证右侧显示与实际一致
+            lblScale.Text = canvasPanel1.Mapper.Config.Scale.ToString("F2") + " px/mm";
+        }
+
+        private void UpdateUi(MachineStatus status)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<MachineStatus>(UpdateUi), status);
+                return;
+            }
+
+            tsslConnection.Text = status.ConnectionText;
+            lblPos.Text = string.Format("X={0:F2}  Y={1:F2}", status.PosX, status.PosY);
+            lblHome.Text = status.IsHomed ? "已回零" : "未回零";
+        }
+
+        private void SetMotionMenuEnabled(bool enabled)
+        {
+            homeToolStripMenuItem.Enabled = enabled;
+            jogPlusToolStripMenuItem.Enabled = enabled;
+            jogMinusToolStripMenuItem.Enabled = enabled;
+            stopToolStripMenuItem.Enabled = enabled;
+        }
+
+        private void MainForm_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Delete)
+            {
+                canvasPanel1.DeleteSelected();
+                e.Handled = true;
+            }
+            else if (e.Control && e.KeyCode == Keys.Z)
+            {
+                canvasPanel1.Undo();
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                canvasPanel1.CancelCurrent();
+            }
+            else if (ActiveControl == canvasPanel1)
+            {
+                // 画布有焦点时 WASD / 方向键平移视图；输入条里打字不拦截
+                int step = 48;
+                switch (e.KeyCode)
+                {
+                    case Keys.A:
+                    case Keys.Left:
+                        canvasPanel1.PanBy(step, 0);
+                        break;
+                    case Keys.D:
+                    case Keys.Right:
+                        canvasPanel1.PanBy(-step, 0);
+                        break;
+                    case Keys.W:
+                    case Keys.Up:
+                        canvasPanel1.PanBy(0, step);
+                        break;
+                    case Keys.S:
+                    case Keys.Down:
+                        canvasPanel1.PanBy(0, -step);
+                        break;
+                    default:
+                        return;
+                }
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+            }
+        }
+
+        /// <summary>画布公开给命令行截图用（设置视图中心与比例）。</summary>
+        public CanvasPanel Canvas
+        {
+            get { return canvasPanel1; }
+        }
+
+        /// <summary>启动参数或外部调用时载入 DWG／DXF／工程文件。</summary>
+        public void LoadFile(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                return;
+            }
+            try
+            {
+                _loading = true;
+                if (string.Equals(Path.GetExtension(path), ShapeFile.Extension, StringComparison.OrdinalIgnoreCase))
+                {
+                    canvasPanel1.SetShapes(ShapeFile.Load(path));
+                    _projectPath = path;
+                }
+                else
+                {
+                    canvasPanel1.SetShapes(CadFileParser.Parse(path));
+                    _projectPath = null;
+                }
+                canvasPanel1.FitToView();
+                _loading = false;
+                SetAlarm(string.Format("已导入 {0} 个图元", canvasPanel1.Shapes.Count));
+                CanvasShapesChanged();
+                SetDirty(false);
+            }
+            catch (Exception ex)
+            {
+                _loading = false;
+                MessageBox.Show(ex.Message, "载入失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (HasUnsavedChanges)
+            {
+                DialogResult r = MessageBox.Show("图形已修改，是否保存后再退出？", "退出",
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (r == DialogResult.Cancel)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                if (r == DialogResult.Yes && !SaveCurrent())
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
+            timer1.Stop();
+            _service.Disconnect();
+            base.OnFormClosing(e);
+        }
+    }
+}
+

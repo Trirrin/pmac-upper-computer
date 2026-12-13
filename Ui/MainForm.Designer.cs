@@ -1,0 +1,496 @@
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace UpperComputer.Ui
+{
+    partial class MainForm
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        private MenuStrip menuStrip1;
+        private ToolStripMenuItem fileToolStripMenuItem;
+        private ToolStripMenuItem newToolStripMenuItem;
+        private ToolStripMenuItem openDxfToolStripMenuItem;
+        private ToolStripMenuItem openProjectToolStripMenuItem;
+        private ToolStripMenuItem saveToolStripMenuItem;
+        private ToolStripMenuItem saveAsToolStripMenuItem;
+        private ToolStripMenuItem exportNcToolStripMenuItem;
+        private ToolStripMenuItem exportDxfToolStripMenuItem;
+        private ToolStripMenuItem exportDwgToolStripMenuItem;
+        private ToolStripMenuItem exitToolStripMenuItem;
+
+        private ToolStripMenuItem editToolStripMenuItem;
+        private ToolStripMenuItem selectToolStripMenuItem;
+        private ToolStripMenuItem lineToolStripMenuItem;
+        private ToolStripMenuItem rectangleToolStripMenuItem;
+        private ToolStripMenuItem circleToolStripMenuItem;
+        private ToolStripMenuItem arcToolStripMenuItem;
+        private ToolStripMenuItem polylineToolStripMenuItem;
+        private ToolStripMenuItem inputCoordToolStripMenuItem;
+        private ToolStripMenuItem undoTooStripMenuItem;
+        private ToolStripMenuItem deleteToolStripMenuItem;
+        private ToolStripMenuItem clearToolStripMenuItem;
+
+        private ToolStripMenuItem viewToolStripMenuItem;
+        private ToolStripMenuItem zoomInToolStripMenuItem;
+        private ToolStripMenuItem zoomOutToolStripMenuItem;
+        private ToolStripMenuItem resetViewToolStripMenuItem;
+        private ToolStripMenuItem gridToolStripMenuItem;
+        private ToolStripMenuItem snapToolStripMenuItem;
+        private ToolStripMenuItem axisToolStripMenuItem;
+        private ToolStripMenuItem readoutToolStripMenuItem;
+
+        private ToolStripMenuItem motionToolStripMenuItem;
+        private ToolStripMenuItem homeToolStripMenuItem;
+        private ToolStripMenuItem jogPlusToolStripMenuItem;
+        private ToolStripMenuItem jogMinusToolStripMenuItem;
+        private ToolStripMenuItem stopToolStripMenuItem;
+
+        private ToolStripMenuItem helpToolStripMenuItem;
+        private ToolStripMenuItem selfTestToolStripMenuItem;
+
+        private ToolStrip toolStrip1;
+        private ToolStripButton btnSelect;
+        private ToolStripButton btnLine;
+        private ToolStripButton btnRectangle;
+        private ToolStripButton btnCircle;
+        private ToolStripButton btnArc;
+        private ToolStripButton btnPolyline;
+        private ToolStripButton btnInput;
+        private ToolStripSeparator sepTool1;
+        private ToolStripButton btnUndo;
+        private ToolStripButton btnDelete;
+        private ToolStripButton btnFit;
+        private ToolStripSeparator sepTool2;
+        private ToolStripButton btnConnect;
+        private ToolStripButton btnDisconnect;
+        private ToolStripButton btnOpen;
+        private ToolStripButton btnSave;
+        private ToolStripButton btnSelfTest;
+
+        private CanvasPanel canvasPanel1;
+        private CoordinateInputPanel inputPanel1;
+        private GroupBox grpInfo;
+        private Label lblPosTitle;
+        private Label lblPos;
+        private Label lblHomeTitle;
+        private Label lblHome;
+        private Label lblCountTitle;
+        private Label lblCount;
+        private Label lblScaleTitle;
+        private Label lblScale;
+
+        private StatusStrip statusStrip1;
+        private ToolStripStatusLabel tsslConnection;
+        private ToolStripStatusLabel tsslCoord;
+        private ToolStripStatusLabel tsslCount;
+        private ToolStripStatusLabel tsslHint;
+        private ToolStripStatusLabel tsslAlarm;
+
+        private System.Windows.Forms.Timer timer1;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private void InitializeComponent()
+        {
+            this.components = new System.ComponentModel.Container();
+            this.menuStrip1 = new MenuStrip();
+            this.fileToolStripMenuItem = new ToolStripMenuItem();
+            this.newToolStripMenuItem = new ToolStripMenuItem();
+            this.openDxfToolStripMenuItem = new ToolStripMenuItem();
+            this.openProjectToolStripMenuItem = new ToolStripMenuItem();
+            this.saveToolStripMenuItem = new ToolStripMenuItem();
+            this.saveAsToolStripMenuItem = new ToolStripMenuItem();
+            this.exportNcToolStripMenuItem = new ToolStripMenuItem();
+            this.exportDxfToolStripMenuItem = new ToolStripMenuItem();
+            this.exportDwgToolStripMenuItem = new ToolStripMenuItem();
+            this.exitToolStripMenuItem = new ToolStripMenuItem();
+            this.editToolStripMenuItem = new ToolStripMenuItem();
+            this.selectToolStripMenuItem = new ToolStripMenuItem();
+            this.lineToolStripMenuItem = new ToolStripMenuItem();
+            this.rectangleToolStripMenuItem = new ToolStripMenuItem();
+            this.circleToolStripMenuItem = new ToolStripMenuItem();
+            this.arcToolStripMenuItem = new ToolStripMenuItem();
+            this.polylineToolStripMenuItem = new ToolStripMenuItem();
+            this.inputCoordToolStripMenuItem = new ToolStripMenuItem();
+            this.undoTooStripMenuItem = new ToolStripMenuItem();
+            this.deleteToolStripMenuItem = new ToolStripMenuItem();
+            this.clearToolStripMenuItem = new ToolStripMenuItem();
+            this.viewToolStripMenuItem = new ToolStripMenuItem();
+            this.zoomInToolStripMenuItem = new ToolStripMenuItem();
+            this.zoomOutToolStripMenuItem = new ToolStripMenuItem();
+            this.resetViewToolStripMenuItem = new ToolStripMenuItem();
+            this.gridToolStripMenuItem = new ToolStripMenuItem();
+            this.snapToolStripMenuItem = new ToolStripMenuItem();
+            this.axisToolStripMenuItem = new ToolStripMenuItem();
+            this.readoutToolStripMenuItem = new ToolStripMenuItem();
+            this.motionToolStripMenuItem = new ToolStripMenuItem();
+            this.homeToolStripMenuItem = new ToolStripMenuItem();
+            this.jogPlusToolStripMenuItem = new ToolStripMenuItem();
+            this.jogMinusToolStripMenuItem = new ToolStripMenuItem();
+            this.stopToolStripMenuItem = new ToolStripMenuItem();
+            this.helpToolStripMenuItem = new ToolStripMenuItem();
+            this.selfTestToolStripMenuItem = new ToolStripMenuItem();
+            this.toolStrip1 = new ToolStrip();
+            this.btnSelect = new ToolStripButton();
+            this.btnLine = new ToolStripButton();
+            this.btnRectangle = new ToolStripButton();
+            this.btnCircle = new ToolStripButton();
+            this.btnArc = new ToolStripButton();
+            this.btnPolyline = new ToolStripButton();
+            this.btnInput = new ToolStripButton();
+            this.sepTool1 = new ToolStripSeparator();
+            this.btnUndo = new ToolStripButton();
+            this.btnDelete = new ToolStripButton();
+            this.btnFit = new ToolStripButton();
+            this.sepTool2 = new ToolStripSeparator();
+            this.btnConnect = new ToolStripButton();
+            this.btnDisconnect = new ToolStripButton();
+            this.btnOpen = new ToolStripButton();
+            this.btnSave = new ToolStripButton();
+            this.btnSelfTest = new ToolStripButton();
+            this.canvasPanel1 = new CanvasPanel();
+            this.inputPanel1 = new CoordinateInputPanel();
+            this.grpInfo = new GroupBox();
+            this.lblPosTitle = new Label();
+            this.lblPos = new Label();
+            this.lblHomeTitle = new Label();
+            this.lblHome = new Label();
+            this.lblCountTitle = new Label();
+            this.lblCount = new Label();
+            this.lblScaleTitle = new Label();
+            this.lblScale = new Label();
+            this.statusStrip1 = new StatusStrip();
+            this.tsslConnection = new ToolStripStatusLabel();
+            this.tsslCoord = new ToolStripStatusLabel();
+            this.tsslCount = new ToolStripStatusLabel();
+            this.tsslHint = new ToolStripStatusLabel();
+            this.tsslAlarm = new ToolStripStatusLabel();
+            this.timer1 = new System.Windows.Forms.Timer(this.components);
+
+            this.menuStrip1.Items.AddRange(new ToolStripItem[]
+            {
+                this.fileToolStripMenuItem,
+                this.editToolStripMenuItem,
+                this.viewToolStripMenuItem,
+                this.motionToolStripMenuItem,
+                this.helpToolStripMenuItem
+            });
+            this.menuStrip1.Location = new Point(0, 0);
+            this.menuStrip1.Size = new Size(1180, 25);
+            this.menuStrip1.TabIndex = 0;
+
+            // 文件
+            this.fileToolStripMenuItem.Text = "文件";
+            this.fileToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                this.newToolStripMenuItem,
+                this.openDxfToolStripMenuItem,
+                this.openProjectToolStripMenuItem,
+                this.saveToolStripMenuItem,
+                this.saveAsToolStripMenuItem,
+                this.exportNcToolStripMenuItem,
+                this.exportDxfToolStripMenuItem,
+                this.exportDwgToolStripMenuItem,
+                this.exitToolStripMenuItem
+            });
+            this.newToolStripMenuItem.Text = "新建";
+            this.newToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.N;
+            this.newToolStripMenuItem.Click += new System.EventHandler(this.newToolStripMenuItem_Click);
+            this.openDxfToolStripMenuItem.Text = "打开 DXF…";
+            this.openDxfToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.O;
+            this.openDxfToolStripMenuItem.Click += new System.EventHandler(this.btnOpen_Click);
+            this.openProjectToolStripMenuItem.Text = "打开工程…";
+            this.openProjectToolStripMenuItem.Click += new System.EventHandler(this.btnOpen_Click);
+            this.saveToolStripMenuItem.Text = "保存工程";
+            this.saveToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.S;
+            this.saveToolStripMenuItem.Click += new System.EventHandler(this.btnSave_Click);
+            this.saveAsToolStripMenuItem.Text = "另存为…";
+            this.saveAsToolStripMenuItem.Click += new System.EventHandler(this.saveAsToolStripMenuItem_Click);
+            this.exportNcToolStripMenuItem.Text = "导出 PMAC 程序…";
+            this.exportNcToolStripMenuItem.Click += new System.EventHandler(this.exportNcToolStripMenuItem_Click);
+            this.exportDxfToolStripMenuItem.Text = "导出 DXF 图纸…";
+            this.exportDxfToolStripMenuItem.Click += new System.EventHandler(this.exportDxfToolStripMenuItem_Click);
+            this.exportDwgToolStripMenuItem.Text = "导出 DWG 图纸…";
+            this.exportDwgToolStripMenuItem.Click += new System.EventHandler(this.exportDwgToolStripMenuItem_Click);
+            this.exitToolStripMenuItem.Text = "退出";
+            this.exitToolStripMenuItem.Click += new System.EventHandler(this.exitToolStripMenuItem_Click);
+
+            // 编辑
+            this.editToolStripMenuItem.Text = "编辑";
+            this.editToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                this.selectToolStripMenuItem,
+                this.lineToolStripMenuItem,
+                this.rectangleToolStripMenuItem,
+                this.circleToolStripMenuItem,
+                this.arcToolStripMenuItem,
+                this.polylineToolStripMenuItem,
+                this.inputCoordToolStripMenuItem,
+                this.undoTooStripMenuItem,
+                this.deleteToolStripMenuItem,
+                this.clearToolStripMenuItem
+            });
+            this.selectToolStripMenuItem.Text = "选择工具";
+            this.selectToolStripMenuItem.Tag = "Select";
+            this.selectToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.lineToolStripMenuItem.Text = "直线工具";
+            this.lineToolStripMenuItem.Tag = "Line";
+            this.lineToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.rectangleToolStripMenuItem.Text = "矩形工具";
+            this.rectangleToolStripMenuItem.Tag = "Rectangle";
+            this.rectangleToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.circleToolStripMenuItem.Text = "圆工具";
+            this.circleToolStripMenuItem.Tag = "Circle";
+            this.circleToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.arcToolStripMenuItem.Text = "圆弧工具";
+            this.arcToolStripMenuItem.Tag = "Arc";
+            this.arcToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.polylineToolStripMenuItem.Text = "折线工具";
+            this.polylineToolStripMenuItem.Tag = "Polyline";
+            this.polylineToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.inputCoordToolStripMenuItem.Text = "坐标输入…";
+            this.inputCoordToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.I;
+            this.inputCoordToolStripMenuItem.Click += new System.EventHandler(this.inputCoordToolStripMenuItem_Click);
+            this.undoTooStripMenuItem.Text = "撤销";
+            this.undoTooStripMenuItem.ShortcutKeys = Keys.Control | Keys.Z;
+            this.undoTooStripMenuItem.Click += new System.EventHandler(this.btnUndo_Click);
+            this.deleteToolStripMenuItem.Text = "删除选中";
+            this.deleteToolStripMenuItem.ShortcutKeys = Keys.Delete;
+            this.deleteToolStripMenuItem.Click += new System.EventHandler(this.btnDelete_Click);
+            this.clearToolStripMenuItem.Text = "清空全部";
+            this.clearToolStripMenuItem.Click += new System.EventHandler(this.clearToolStripMenuItem_Click);
+
+            // 视图
+            this.viewToolStripMenuItem.Text = "视图";
+            this.viewToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                this.zoomInToolStripMenuItem,
+                this.zoomOutToolStripMenuItem,
+                this.resetViewToolStripMenuItem,
+                this.gridToolStripMenuItem,
+                this.snapToolStripMenuItem,
+                this.axisToolStripMenuItem,
+                this.readoutToolStripMenuItem
+            });
+            this.zoomInToolStripMenuItem.Text = "放大";
+            this.zoomInToolStripMenuItem.Click += new System.EventHandler(this.zoomInToolStripMenuItem_Click);
+            this.zoomOutToolStripMenuItem.Text = "缩小";
+            this.zoomOutToolStripMenuItem.Click += new System.EventHandler(this.zoomOutToolStripMenuItem_Click);
+            this.resetViewToolStripMenuItem.Text = "复位视图";
+            this.resetViewToolStripMenuItem.Click += new System.EventHandler(this.resetViewToolStripMenuItem_Click);
+            this.gridToolStripMenuItem.Text = "显示网格";
+            this.gridToolStripMenuItem.Checked = true;
+            this.gridToolStripMenuItem.CheckOnClick = true;
+            this.gridToolStripMenuItem.Click += new System.EventHandler(this.gridToolStripMenuItem_Click);
+            this.snapToolStripMenuItem.Text = "捕捉网格";
+            this.snapToolStripMenuItem.Checked = true;
+            this.snapToolStripMenuItem.CheckOnClick = true;
+            this.snapToolStripMenuItem.Click += new System.EventHandler(this.snapToolStripMenuItem_Click);
+            this.axisToolStripMenuItem.Text = "显示坐标轴";
+            this.axisToolStripMenuItem.Checked = true;
+            this.axisToolStripMenuItem.CheckOnClick = true;
+            this.axisToolStripMenuItem.Click += new System.EventHandler(this.axisToolStripMenuItem_Click);
+            this.readoutToolStripMenuItem.Text = "光标坐标读数";
+            this.readoutToolStripMenuItem.Checked = true;
+            this.readoutToolStripMenuItem.CheckOnClick = true;
+            this.readoutToolStripMenuItem.Click += new System.EventHandler(this.readoutToolStripMenuItem_Click);
+
+            // 运动
+            this.motionToolStripMenuItem.Text = "运动";
+            this.motionToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                this.homeToolStripMenuItem,
+                this.jogPlusToolStripMenuItem,
+                this.jogMinusToolStripMenuItem,
+                this.stopToolStripMenuItem
+            });
+            this.homeToolStripMenuItem.Text = "回零";
+            this.jogPlusToolStripMenuItem.Text = "点动 +";
+            this.jogMinusToolStripMenuItem.Text = "点动 -";
+            this.stopToolStripMenuItem.Text = "停止";
+
+            // 帮助
+            this.helpToolStripMenuItem.Text = "帮助";
+            this.helpToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                this.selfTestToolStripMenuItem
+            });
+            this.selfTestToolStripMenuItem.Text = "自检";
+            this.selfTestToolStripMenuItem.Click += new System.EventHandler(this.btnSelfTest_Click);
+
+            // 工具条
+            this.toolStrip1.Dock = DockStyle.Left;
+            this.toolStrip1.GripStyle = ToolStripGripStyle.Hidden;
+            this.toolStrip1.Size = new Size(92, 600);
+            this.toolStrip1.Items.AddRange(new ToolStripItem[]
+            {
+                this.btnSelect,
+                this.btnLine,
+                this.btnRectangle,
+                this.btnCircle,
+                this.btnArc,
+                this.btnPolyline,
+                this.btnInput,
+                this.sepTool1,
+                this.btnUndo,
+                this.btnDelete,
+                this.btnFit,
+                this.sepTool2,
+                this.btnConnect,
+                this.btnDisconnect,
+                this.btnOpen,
+                this.btnSave,
+                this.btnSelfTest
+            });
+            this.btnSelect.Text = "选择";
+            this.btnSelect.Tag = "Select";
+            this.btnSelect.CheckOnClick = true;
+            this.btnSelect.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnSelect.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnLine.Text = "直线";
+            this.btnLine.Tag = "Line";
+            this.btnLine.CheckOnClick = true;
+            this.btnLine.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnLine.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnRectangle.Text = "矩形";
+            this.btnRectangle.Tag = "Rectangle";
+            this.btnRectangle.CheckOnClick = true;
+            this.btnRectangle.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnRectangle.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnCircle.Text = "圆";
+            this.btnCircle.Tag = "Circle";
+            this.btnCircle.CheckOnClick = true;
+            this.btnCircle.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnCircle.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnArc.Text = "圆弧";
+            this.btnArc.Tag = "Arc";
+            this.btnArc.CheckOnClick = true;
+            this.btnArc.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnArc.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnPolyline.Text = "折线";
+            this.btnPolyline.Tag = "Polyline";
+            this.btnPolyline.CheckOnClick = true;
+            this.btnPolyline.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnPolyline.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnInput.Text = "输入坐标";
+            this.btnInput.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnInput.Click += new System.EventHandler(this.inputCoordToolStripMenuItem_Click);
+            this.btnUndo.Text = "撤销";
+            this.btnUndo.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnUndo.Click += new System.EventHandler(this.btnUndo_Click);
+            this.btnDelete.Text = "删除";
+            this.btnDelete.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnDelete.Click += new System.EventHandler(this.btnDelete_Click);
+            this.btnFit.Text = "适应";
+            this.btnFit.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnFit.Click += new System.EventHandler(this.btnFit_Click);
+            this.btnConnect.Text = "连接";
+            this.btnConnect.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnConnect.Click += new System.EventHandler(this.btnConnect_Click);
+            this.btnDisconnect.Text = "断开";
+            this.btnDisconnect.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnDisconnect.Enabled = false;
+            this.btnDisconnect.Click += new System.EventHandler(this.btnDisconnect_Click);
+            this.btnOpen.Text = "打开图形";
+            this.btnOpen.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnOpen.Click += new System.EventHandler(this.btnOpen_Click);
+            this.btnSave.Text = "保存";
+            this.btnSave.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnSave.Click += new System.EventHandler(this.btnSave_Click);
+            this.btnSelfTest.Text = "自检";
+            this.btnSelfTest.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnSelfTest.Click += new System.EventHandler(this.btnSelfTest_Click);
+
+            // 画布
+            this.canvasPanel1.Dock = DockStyle.Fill;
+            this.canvasPanel1.Location = new Point(92, 25);
+            this.canvasPanel1.Size = new Size(868, 548);
+            this.canvasPanel1.MouseMove += new MouseEventHandler(this.canvasPanel1_MouseMove);
+            this.canvasPanel1.MouseClick += new MouseEventHandler(this.canvasPanel1_MouseClick);
+
+            // 右侧状态面板
+            this.grpInfo.Dock = DockStyle.Right;
+            this.grpInfo.Text = "状态";
+            this.grpInfo.Width = 220;
+            this.grpInfo.Location = new Point(960, 25);
+            this.grpInfo.Controls.Add(this.lblPosTitle);
+            this.grpInfo.Controls.Add(this.lblPos);
+            this.grpInfo.Controls.Add(this.lblHomeTitle);
+            this.grpInfo.Controls.Add(this.lblHome);
+            this.grpInfo.Controls.Add(this.lblCountTitle);
+            this.grpInfo.Controls.Add(this.lblCount);
+            this.grpInfo.Controls.Add(this.lblScaleTitle);
+            this.grpInfo.Controls.Add(this.lblScale);
+
+            this.lblPosTitle.Text = "当前坐标";
+            this.lblPosTitle.Location = new Point(15, 30);
+            this.lblPos.Text = "X=0.00  Y=0.00";
+            this.lblPos.Location = new Point(15, 52);
+            this.lblHomeTitle.Text = "回零状态";
+            this.lblHomeTitle.Location = new Point(15, 90);
+            this.lblHome.Text = "未回零";
+            this.lblHome.Location = new Point(15, 112);
+            this.lblCountTitle.Text = "图元数量";
+            this.lblCountTitle.Location = new Point(15, 150);
+            this.lblCount.Text = "0";
+            this.lblCount.Location = new Point(15, 172);
+            this.lblScaleTitle.Text = "显示比例";
+            this.lblScaleTitle.Location = new Point(15, 210);
+            this.lblScale.Text = "10.00 px/mm";
+            this.lblScale.Location = new Point(15, 232);
+
+            // 状态栏
+            this.statusStrip1.Items.AddRange(new ToolStripItem[]
+            {
+                this.tsslConnection,
+                this.tsslCoord,
+                this.tsslCount,
+                this.tsslHint,
+                this.tsslAlarm
+            });
+            this.tsslConnection.Text = "未连接";
+            this.tsslConnection.AutoSize = false;
+            this.tsslConnection.Width = 90;
+            this.tsslCoord.Text = "X=0.00  Y=0.00";
+            this.tsslCoord.AutoSize = false;
+            this.tsslCoord.Width = 170;
+            this.tsslCount.Text = "图元 0";
+            this.tsslCount.AutoSize = false;
+            this.tsslCount.Width = 90;
+            this.tsslHint.Text = "就绪";
+            this.tsslHint.Spring = true;
+            this.tsslHint.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+            this.tsslAlarm.Text = "无";
+            this.tsslAlarm.AutoSize = false;
+            this.tsslAlarm.Width = 220;
+
+            // 状态栏不再占屏（信息已由画布右下提示牌与右侧状态面板承担），画布直到底部输入条
+            this.statusStrip1.Visible = false;
+
+            this.timer1.Interval = 100;
+            this.timer1.Tick += new System.EventHandler(this.timer1_Tick);
+
+            this.AutoScaleDimensions = new SizeF(7F, 15F);
+            this.AutoScaleMode = AutoScaleMode.Font;
+            this.ClientSize = new Size(1180, 600);
+            this.Controls.Add(this.canvasPanel1);
+            this.Controls.Add(this.inputPanel1);
+            this.Controls.Add(this.grpInfo);
+            this.Controls.Add(this.toolStrip1);
+            this.Controls.Add(this.statusStrip1);
+            this.Controls.Add(this.menuStrip1);
+            this.KeyPreview = true;
+            this.KeyDown += new KeyEventHandler(this.MainForm_KeyDown);
+            this.MainMenuStrip = this.menuStrip1;
+            this.Text = "上位机数控工艺软件";
+        }
+    }
+}

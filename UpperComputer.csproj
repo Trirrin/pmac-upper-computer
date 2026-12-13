@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="12.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x86</Platform>
+    <ProductVersion>9.0.21022</ProductVersion>
+    <SchemaVersion>2.0</SchemaVersion>
+    <ProjectGuid>{11111111-2222-3333-4444-555555555555}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>UpperComputer</RootNamespace>
+    <AssemblyName>UpperComputer</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <PlatformTarget>x86</PlatformTarget>
+    <Prefer32Bit>true</Prefer32Bit>
+    <LangVersion>7.3</LangVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x86' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\x86\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x86' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\x86\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Interop.PCOMMSERVERLib, Version=1.0.0.0, Culture=neutral, processorArchitecture=MSIL">
+      <SpecificVersion>False</SpecificVersion>
+      <EmbedInteropTypes>False</EmbedInteropTypes>
+      <HintPath>lib\Interop.PCOMMSERVERLib.dll</HintPath>
+    </Reference>
+    <Reference Include="Interop.PMACSERVERLib, Version=1.0.0.0, Culture=neutral, processorArchitecture=MSIL">
+      <SpecificVersion>False</SpecificVersion>
+      <EmbedInteropTypes>False</EmbedInteropTypes>
+      <HintPath>lib\Interop.PMACSERVERLib.dll</HintPath>
+    </Reference>
+    <Reference Include="ACadSharp">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>lib\dwg\ACadSharp.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Memory">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>lib\dwg\System.Memory.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Buffers">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>lib\dwg\System.Buffers.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Numerics.Vectors">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>lib\dwg\System.Numerics.Vectors.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Runtime.CompilerServices.Unsafe">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>lib\dwg\System.Runtime.CompilerServices.Unsafe.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Models\GeoPoint.cs" />
+    <Compile Include="Models\GeoShape.cs" />
+    <Compile Include="Models\BlockRef.cs" />
+    <Compile Include="Models\LineShape.cs" />
+    <Compile Include="Models\ArcShape.cs" />
+    <Compile Include="Models\PolylineShape.cs" />
+    <Compile Include="Models\CircleShape.cs" />
+    <Compile Include="Models\RectangleShape.cs" />
+    <Compile Include="Models\MapConfig.cs" />
+    <Compile Include="Models\MachineStatus.cs" />
+    <Compile Include="Services\IPmacService.cs" />
+    <Compile Include="Services\MockPmacService.cs" />
+    <Compile Include="Services\PmacPcommService.cs" />
+    <Compile Include="Services\ICadParser.cs" />
+    <Compile Include="Services\MockCadParser.cs" />
+    <Compile Include="Services\CadFileParser.cs" />
+    <Compile Include="Services\IMapper.cs" />
+    <Compile Include="Services\CoordinateMapper.cs" />
+    <Compile Include="Services\DxfParser.cs" />
+    <Compile Include="Services\DxfWriter.cs" />
+    <Compile Include="Services\DwgParser.cs" />
+    <Compile Include="Services\DwgWriterEx.cs" />
+    <Compile Include="Services\ShapeTransform.cs" />
+    <Compile Include="Services\BlockBuilder.cs" />
+    <Compile Include="Services\ShapeFile.cs" />
+    <Compile Include="Services\NcProgramWriter.cs" />
+    <Compile Include="Services\GeometryAdvisor.cs" />
+    <Compile Include="Ui\CanvasPanel.cs" />
+    <Compile Include="Ui\MainForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Ui\MainForm.Designer.cs">
+      <DependentUpon>MainForm.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Ui\CoordinateInputPanel.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Tests\SelfTest.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
+
