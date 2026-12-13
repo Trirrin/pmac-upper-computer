@@ -1,6 +1,6 @@
 # 上位机数控工艺软件（图形自由绘制 + CAD 双向适配版）
 
-面向 PMAC Clipper 双轴平台的上位机工艺软件。在第二阶段"主窗体骨架"基础上补齐了三件事：**典型图形的鼠标自由绘制**、**与 CAD 图纸的双向适配**（DWG 二进制直读、DXF 解析、块引用/样条/椭圆还原，图元另存为 DXF 或 DWG 供 CAD 打开）、**工程保存 / 撤销 / 缩放平移 / PMAC 程序导出**等配套能力，并提供了可自动执行的验收入口。
+面向 PMAC Clipper 双轴平台的上位机工艺软件。在第二阶段"主窗体骨架"基础上补齐了三件事：**典型图形的鼠标自由绘制**、**与 CAD 图纸的双向适配**（DWG 二进制直读、DXF 解析、块引用/样条/椭圆还原，图元另存为 DXF 或 DWG 供 CAD 打开）、**工程保存 / 撤销 / 缩放平移**等配套能力，并提供了可自动执行的验收入口。
 
 技术栈：C# WinForms · .NET Framework 4.8 · 平台 **x86**（PcommServer 为 32 位 COM 组件）。
 
@@ -18,7 +18,6 @@
 | 视图 | 坐标轴（X/Y 轴、箭头、原点 O 标记、随缩放自适应的 1/2/5×10ⁿ 刻度）、光标旁实时机床坐标读数、滚轮缩放（以光标为锚点）、中键平移、**WASD / 方向键平移、选择工具下左键拖动平移**、适应窗口、1:1 复位、网格显示与 1 mm 网格捕捉、Esc 取消当前绘制 | 视图菜单 / 键盘 / 鼠标 |
 | 布局 | 无状态栏：底部只有一条 34 px 无外框输入条并紧贴窗口下沿，其余区域全部是画布；操作结果与输入错误改在画布右下提示牌停留 3 秒 | 自动 |
 | 文件 | 打开 **DWG / DXF**（ACadSharp 统一解析，DWG 覆盖 R14~2018，含块引用、样条、椭圆、ByLayer 颜色与机械标注过滤）、`.ucg` 工程、保存 / 另存为、**导出 DXF / 导出 DWG 图纸**（AC1032 毫米制，主流 CAD 可直接打开）；有图元且被修改时标题带 `*`，关闭、新建、打开前才询问保存（空白画布不打扰） | 文件菜单 |
-| 对接 | 导出 PMAC 运动程序（`&1` / `CLOSE` / `OPEN PROG` / `ABS` / `LINEAR` / `TA` / `TM`） | 文件 → 导出 PMAC |
 | 通信 | `PmacPcommService`（PcommServer COM 封装，未接板或未读到数据时状态面板显示 `N/A`） | 连接 / 断开 |
 
 ---
@@ -49,8 +48,7 @@
 
 | 命令 | 作用 | 退出码 |
 | --- | --- | --- |
-| `UpperComputer.exe --parse <dwg\|dxf> <out.txt>` | 逐条列出解析出的图元、格式版本、块定义/块引用数、未识别实体明细、统计、包围盒、路径长度 | 0 成功 / 2 失败 |
-| `UpperComputer.exe --nc <dwg\|dxf> <out.pmc>` | 把图纸直接转成 PMAC 程序文本 | 0 / 2 |
+| `UpperComputer.exe --parse <dwg\|dxf> <out.txt>` | 逐条列出解析出的图元、格式版本、块定义/块引用数、未识别实体明细、统计、包围盒 | 0 成功 / 2 失败 |
 | `UpperComputer.exe --dxf <dwg\|dxf\|ucg> <out.dxf>` | 另存为毫米制 DXF（CAD 可直接打开） | 0 / 2 |
 | `UpperComputer.exe --dwg <dxf\|ucg> <out.dwg>` | 另存为 DWG（AutoCAD 2018 格式） | 0 / 2 |
 | `UpperComputer.exe --open <dxf\|ucg>` | 启动界面并直接载入图形 | — |
@@ -74,7 +72,7 @@ $p.ExitCode
   "tests\UpperComputer.Tests\bin\x86\Debug\UpperComputer.Tests.dll" /Platform:x86
 ```
 
-当前共 14 个测试类、38 项测试（全部 PASS）：
+当前共 13 个测试类、37 项测试（全部 PASS）：
 
 | 测试类 | 覆盖范围 | 用例数 |
 | --- | --- | --- |
@@ -85,7 +83,6 @@ $p.ExitCode
 | `Services/CadRoundTripTests` | DXF/DWG 导出往返、DXF 块结构还原、DWG 块与圆弧角度往返 | 4 |
 | `Services/ShapeTransformTests` | 镜像圆弧角度翻转与非均匀缩放圆旋转朝向 | 1 |
 | `Services/ShapeFileTests` | `.ucg` 工程文件读写往返 | 1 |
-| `Services/NcProgramWriterTests` | PMAC 运动程序生成与路径长度计算 | 1 |
 | `Services/GeometryAdvisorTests` | 外切吸附、内切标注、水平/竖直共线延长线吸附 | 3 |
 | `Ui/CanvasDrawingTests` | 直线/圆/折线交互绘制、三点定弧、矩形绘制、五类图元入图与 Id 前缀 | 4 |
 | `Ui/CanvasSnapTests` | 开启网格时优先端点吸附与标记居中、直接点击吸附、折线闭合与提示清理 | 2 |
@@ -120,22 +117,20 @@ UI 测试类统一标注 `[STATestClass]`，通过 `Helpers/TestCanvas` 与 `Hel
 | 17 | 文件 → 打开，选 `Samples\sample.dwg` | 格式为 DWG AC1032，保留几何图元 164 个（已过滤文字/标注等非加工实体），适应窗口后能看到全貌 |
 | 18 | 文件 → 导出 DWG 图纸，存 `out.dwg`，再"打开图形"载入 | 图元数、颜色、形状与导出前完全一致（红圆、绿弧、灰线、青折线都还在） |
 | 19 | 文件 → 保存，存为 `test.ucg`；再"打开工程" | 图元与颜色完全一致（矩形也会一起存取） |
-| 20 | 文件 → 导出 PMAC，存 `test.pmc` | 文本以 `&1` 开头，含 `OPEN PROG`、`X.. Y..`、`TM..` 行 |
-| 21 | 按 Ctrl+I 聚焦底部输入条，下拉选"圆"，输入框写 `80 60 15` 回车（或点"添加"） | 图元数 +1，新圆出现在 (80,60) R15 并自动选中；输入条只占一行高，不遮挡画布，输入时仍可在画布上操作 |
-| 22 | 点输入条右端"分项" | 切换成 X1/Y1/X2/Y2 分项框，按钮文字变"单行"；再点回到单行模式 |
-| 23 | 把鼠标移进画布 | 光标右下方出现 `X=… Y=…` 读数框（靠近右/下边界自动翻向另一侧）；`视图 → 显示坐标轴 / 光标坐标读数` 可各自关闭 |
-| 24 | 先点一下画布，再按 D 或 →、A 或 ←、W 或 ↑、S 或 ↓ | 视图整体平移（每次 48 px），图形与刻度同步移动；输入条里打字不受影响 |
-| 25 | 选"选择"工具，在空白处按住左键拖动 | 画布跟着手走（出现四向光标）；原地松开则是点选，拖动不会误选中图元 |
-| 26 | 滚轮放大若干档再看坐标轴 | 刻度间距像素基本不变、刻度值变细（如 50mm → 20mm → 10mm），右侧"显示比例"同步刷新 |
-| 27 | 观察窗口底部 | 只有一条 34 px 输入条紧贴下沿、无外框、下方无状态栏，四周其余区域都是画布；做一次坐标输入后结果提示出现在画布右下角并约 3 秒后消失 |
-| 28 | 随便画一条线后按 Alt+F4 | 标题先出现 `*`，关闭时弹"图形已修改，是否保存后再退出？"（是 / 否 / 取消）；若画布是空的则直接退出、不问 |
+| 20 | 按 Ctrl+I 聚焦底部输入条，下拉选"圆"，输入框写 `80 60 15` 回车（或点"添加"） | 图元数 +1，新圆出现在 (80,60) R15 并自动选中；输入条只占一行高，不遮挡画布，输入时仍可在画布上操作 |
+| 21 | 点输入条右端"分项" | 切换成 X1/Y1/X2/Y2 分项框，按钮文字变"单行"；再点回到单行模式 |
+| 22 | 把鼠标移进画布 | 光标右下方出现 `X=… Y=…` 读数框（靠近右/下边界自动翻向另一侧）；`视图 → 显示坐标轴 / 光标坐标读数` 可各自关闭 |
+| 23 | 先点一下画布，再按 D 或 →、A 或 ←、W 或 ↑、S 或 ↓ | 视图整体平移（每次 48 px），图形与刻度同步移动；输入条里打字不受影响 |
+| 24 | 选"选择"工具，在空白处按住左键拖动 | 画布跟着手走（出现四向光标）；原地松开则是点选，拖动不会误选中图元 |
+| 25 | 滚轮放大若干档再看坐标轴 | 刻度间距像素基本不变、刻度值变细（如 50mm → 20mm → 10mm），右侧"显示比例"同步刷新 |
+| 26 | 观察窗口底部 | 只有一条 34 px 输入条紧贴下沿、无外框、下方无状态栏，四周其余区域都是画布；做一次坐标输入后结果提示出现在画布右下角并约 3 秒后消失 |
+| 27 | 随便画一条线后按 Alt+F4 | 标题先出现 `*`，关闭时弹"图形已修改，是否保存后再退出？"（是 / 否 / 取消）；若画布是空的则直接退出、不问 |
 
 第 14 步的 DXF 已作为样本放在 `Samples\sample.dxf`，含 LINE / CIRCLE / ARC / LWPOLYLINE（带 bulge）四类实体，是解析器的验收基准。`Samples\demo.ucg` 是含矩形、圆、圆弧、折线、直线的工程示例，用来演示矩形渲染与几何提示。用 `--parse` 可看到逐条清单：
 
 ```
 统计：直线 1、圆 2、圆弧 3、折线 3、矩形 0
 包围盒：X 0.00~160.00　Y 0.00~100.00
-路径长度：1613.06 mm
 ```
 
 ---
@@ -147,7 +142,7 @@ UpperComputer.sln
 ├─ src/UpperComputer/
 │  ├─ UpperComputer.csproj       生产工程（WinExe，net48，x86，不引用任何测试包）
 │  ├─ Properties/AssemblyInfo.cs 含 InternalsVisibleTo("UpperComputer.Tests")
-│  ├─ Program.cs                 入口：GUI / --parse / --nc / --dxf / --dwg / --open / --shot
+│  ├─ Program.cs                 入口：GUI / --parse / --dxf / --dwg / --open / --shot
 │  ├─ Models/
 │  │  ├─ GeoPoint / GeoShape / LineShape / CircleShape / RectangleShape / ArcShape / PolylineShape
 │  │  ├─ BlockRef                块实例参数（块名、插入点、比例、旋转、图元数）
@@ -165,8 +160,7 @@ UpperComputer.sln
 │  │  ├─ BlockBuilder            导出前按块实例分组、筛可还原实例
 │  │  ├─ IMapper / CoordinateMapper                         像素 ↔ 机床坐标
 │  │  ├─ GeometryAdvisor         端点吸附、边上吸附、共线判断、圆相切判定
-│  │  ├─ ShapeFile               .ucg 工程读写（DataContractJson）
-│  │  └─ NcProgramWriter         图元 → PMAC 运动程序
+│  │  └─ ShapeFile               .ucg 工程读写（DataContractJson）
 │  └─ Ui/
 │     ├─ CanvasPanel.cs          双缓冲画布：绘制、预览、拾取、缩放平移、撤销栈
 │     ├─ CoordinateInputPanel.cs 底部常驻单行输入条（纯数字连写 + 分项两种 UI，非模态）
@@ -175,7 +169,7 @@ UpperComputer.sln
 ├─ tests/UpperComputer.Tests/
 │  ├─ UpperComputer.Tests.csproj 独立 MSTest 测试工程（不进入生产产物）
 │  ├─ Helpers/                   TestCanvas / TestMainForm / CadTestFixtures / TempDirectory
-│  ├─ Services/                  9 个服务层测试类
+│  ├─ Services/                  8 个服务层测试类
 │  └─ Ui/                        5 个 WinForms 界面交互测试类（[STATestClass]）
 ├─ Samples/sample.dxf            验收用样图（四类基础 DXF 实体）
 ├─ Samples/blocks.dxf            块引用 + 样条 + 椭圆的验收样图
@@ -205,7 +199,7 @@ UpperComputer.sln
 13. **平移只有一条出口**。滚轮缩放走 `ZoomAt`、中键拖动、左键拖动、WASD/方向键全部落到"改 `OriginX/OriginY`"这一个动作上（键鼠分别走 `PanBy` 与 `_panning` 分支），因此不存在"某种平移方式忘了同步某个状态"的问题；`Scale` 只在缩放路径里改，所以平移永远不改变比例。左键拖动还带 4 px 阈值：小于阈值算点选、超过才转平移，两者不会互相干扰。
 10. **脏标记只认"有图元的变更"**。`SetShapes`/载入期间用 `_loading` 抑制置脏，避免"打开文件就算修改"；`HasUnsavedChanges` 再叠加"图元数 > 0"，所以刚启动的空画布、或画完又清空的画布都不会弹保存询问。
 14. **块引用先"就地展开"再入图**。`INSERT` 不引入新的图元类型：解析器把块内实体按"先缩放、再旋转、最后平移"变换成普通图元并入结果，所以后续的拾取、导出、撤销对块引用一视同仁。均匀缩放的圆和圆弧保持原类型（只改圆心与半径、角度加旋转量），非均匀缩放时退化为椭圆折线；矩形旋转后不再是轴对齐矩形，也改写成闭合折线。嵌套深度限制 4 层，防自引用死循环。
-15. **样条只借"采样"这一条路**。`SPLINE` 用 de Boor 递推求值（有权重时走齐次坐标 `(wx, wy, w)`，最后除权重），在参数域上取 32~400 个点直接变成折线；`ELLIPSE` 同理按参数角采样。这样整个程序内部只有 5 种图元，画布、路径长度、PMAC 导出都不需要知道"什么是 NURBS"。
+15. **样条只借"采样"这一条路**。`SPLINE` 用 de Boor 递推求值（有权重时走齐次坐标 `(wx, wy, w)`，最后除权重），在参数域上取 32~400 个点直接变成折线；`ELLIPSE` 同理按参数角采样。这样整个程序内部只有 5 种图元，画布与图纸导出都不需要知道"什么是 NURBS"。
 16. **导出即"可回灌"**。`DxfWriter` 与 `DwgWriterEx` 共用 `DwgWriterEx.BuildDocument` 经 ACadSharp 写出 AC1032（`$INSUNITS=4` 毫米），仅输出 `LINE / CIRCLE / ARC / LWPOLYLINE` 与可还原的 `BLOCK + INSERT`，矩形按闭合多段线写盘，所以导出的图纸既能被 AutoCAD 打开继续编辑，也能被本程序原样读回（`CadRoundTripTests` 校验包围盒误差为 0）。
 17. **第三方库挡在解析器内部**。DXF 与 DWG 均由 ACadSharp 读取并复用 `DwgParser.ParseDocument`，但 `ACadSharp` 的类型一个都不外泄：对外只产出统一的 `GeoShape`，块变换抽到 `ShapeTransform`。这样"同一张图存成 DXF 还是 DWG"对画布、拾取、导出、撤销都没有差别，也不会把第三方类型扩散到业务代码里。
 18. **适应窗口的下限按真实图纸定**。`FitToView` 原来把比例钳在 `0.05 px/mm`（防缩没），结果打开横跨 10 万毫米的工厂图纸时只能看到中间一小块；下限改成 `0.001 px/mm` 后整张图能完整落进视口，刻度算法会自动退到 20000 mm 一档。
@@ -250,28 +244,7 @@ UpperComputer.sln
 
 ---
 
-## 9. 导出的 PMAC 程序长什么样
-
-```
-&1
-CLOSE
-OPEN PROG 10
-CLEAR
-ABS
-LINEAR
-TA 50
-TM 200
-X10.000 Y0.000
-X10.000 Y20.000
-...
-CLOSE
-```
-
-圆弧和整圆按弦高容差（默认 0.02 mm）离散成短直线，段数 `n = ceil(包含角 / (2·acos(1 − 容差/R)))`，限制在 6~720 段；每段 `TM` 由段长 ÷ 进给速度换算。这样下位机侧不需要圆弧插补指令也能跑出圆弧。
-
----
-
-## 10. 接板改造点（第三阶段）
+## 9. 接板改造点（第三阶段）
 
 1. 将 `PmacPcommService` 的轮询与下发迁移到独立通信线程。
 2. `PmacPcommService.Connect()` 内依次 `SelectDevice(0, out …)` → `Open(…)`；`SendCommand` 走 `Pmac.GetResponse`。

@@ -104,7 +104,6 @@
     <Compile Include="Services\ShapeTransform.cs" />
     <Compile Include="Services\BlockBuilder.cs" />
     <Compile Include="Services\ShapeFile.cs" />
-    <Compile Include="Services\NcProgramWriter.cs" />
     <Compile Include="Services\GeometryAdvisor.cs" />
     <Compile Include="Ui\CanvasPanel.cs" />
     <Compile Include="Ui\MainForm.cs">

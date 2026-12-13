@@ -14,7 +14,6 @@ namespace UpperComputer.Ui
         private ToolStripMenuItem openProjectToolStripMenuItem;
         private ToolStripMenuItem saveToolStripMenuItem;
         private ToolStripMenuItem saveAsToolStripMenuItem;
-        private ToolStripMenuItem exportNcToolStripMenuItem;
         private ToolStripMenuItem exportDxfToolStripMenuItem;
         private ToolStripMenuItem exportDwgToolStripMenuItem;
         private ToolStripMenuItem exitToolStripMenuItem;
@@ -104,7 +103,6 @@ namespace UpperComputer.Ui
             this.openProjectToolStripMenuItem = new ToolStripMenuItem();
             this.saveToolStripMenuItem = new ToolStripMenuItem();
             this.saveAsToolStripMenuItem = new ToolStripMenuItem();
-            this.exportNcToolStripMenuItem = new ToolStripMenuItem();
             this.exportDxfToolStripMenuItem = new ToolStripMenuItem();
             this.exportDwgToolStripMenuItem = new ToolStripMenuItem();
             this.exitToolStripMenuItem = new ToolStripMenuItem();
@@ -188,7 +186,6 @@ namespace UpperComputer.Ui
                 this.openProjectToolStripMenuItem,
                 this.saveToolStripMenuItem,
                 this.saveAsToolStripMenuItem,
-                this.exportNcToolStripMenuItem,
                 this.exportDxfToolStripMenuItem,
                 this.exportDwgToolStripMenuItem,
                 this.exitToolStripMenuItem
@@ -206,8 +203,6 @@ namespace UpperComputer.Ui
             this.saveToolStripMenuItem.Click += new System.EventHandler(this.btnSave_Click);
             this.saveAsToolStripMenuItem.Text = "另存为…";
             this.saveAsToolStripMenuItem.Click += new System.EventHandler(this.saveAsToolStripMenuItem_Click);
-            this.exportNcToolStripMenuItem.Text = "导出 PMAC 程序…";
-            this.exportNcToolStripMenuItem.Click += new System.EventHandler(this.exportNcToolStripMenuItem_Click);
             this.exportDxfToolStripMenuItem.Text = "导出 DXF 图纸…";
             this.exportDxfToolStripMenuItem.Click += new System.EventHandler(this.exportDxfToolStripMenuItem_Click);
             this.exportDwgToolStripMenuItem.Text = "导出 DWG 图纸…";

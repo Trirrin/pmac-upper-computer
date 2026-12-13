@@ -323,29 +323,6 @@ namespace UpperComputer.Ui
             }
         }
 
-        private void exportNcToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (canvasPanel1.Shapes.Count == 0)
-            {
-                MessageBox.Show("当前没有图元可导出。", "导出", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            using (SaveFileDialog dlg = new SaveFileDialog())
-            {
-                dlg.Title = "导出 PMAC 运动程序";
-                dlg.Filter = "PMAC 程序|*.pmc|文本文件|*.txt";
-                dlg.FileName = "part.pmc";
-                if (dlg.ShowDialog(this) != DialogResult.OK)
-                {
-                    return;
-                }
-                string code = NcProgramWriter.Build(canvasPanel1.Shapes, 0.02, 600);
-                File.WriteAllText(dlg.FileName, code, System.Text.Encoding.ASCII);
-                double len = NcProgramWriter.PathLength(canvasPanel1.Shapes, 0.02);
-                SetAlarm(string.Format("已导出，路径长度 {0:F2} mm", len));
-            }
-        }
-
         private void exportDxfToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (canvasPanel1.Shapes.Count == 0)

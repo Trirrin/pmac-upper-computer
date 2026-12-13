@@ -23,11 +23,6 @@ namespace UpperComputer
                     Environment.ExitCode = RunParse(args[1], args[2]);
                     return;
                 }
-                if (cmd == "--nc" && args.Length >= 3)
-                {
-                    Environment.ExitCode = RunNc(args[1], args[2]);
-                    return;
-                }
                 if (cmd == "--dxf" && args.Length >= 3)
                 {
                     Environment.ExitCode = RunDxf(args[1], args[2]);
@@ -178,28 +173,12 @@ namespace UpperComputer
                 {
                     sb.AppendLine(string.Format("包围盒：X {0:F2}~{1:F2}　Y {2:F2}~{3:F2}", minX, maxX, minY, maxY));
                 }
-                sb.AppendLine(string.Format("路径长度：{0:F2} mm", NcProgramWriter.PathLength(shapes, 0.02)));
                 File.WriteAllText(outPath, sb.ToString(), Encoding.UTF8);
                 return 0;
             }
             catch (Exception ex)
             {
                 File.WriteAllText(outPath, "解析失败：" + ex.Message, Encoding.UTF8);
-                return 2;
-            }
-        }
-
-        private static int RunNc(string dxfPath, string outPath)        {
-            try
-            {
-                List<GeoShape> shapes = CadFileParser.Parse(dxfPath);
-                string code = NcProgramWriter.Build(shapes, 0.02, 600);
-                File.WriteAllText(outPath, code, Encoding.ASCII);
-                return 0;
-            }
-            catch (Exception ex)
-            {
-                File.WriteAllText(outPath, "导出失败：" + ex.Message, Encoding.UTF8);
                 return 2;
             }
         }
