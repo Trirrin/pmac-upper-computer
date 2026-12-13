@@ -56,6 +56,8 @@ namespace UpperComputer.Tests
             results.Add(TestRectangleDraw());
             results.Add(TestTangentSnap());
             results.Add(TestCollinearNotice());
+            results.Add(TestEndpointSnapWithGridEnabled());
+            results.Add(TestEndpointSnapFreshClickAndPolylineClose());
             results.Add(TestPreviewRendering());
             results.Add(TestCoordinateInput());
             results.Add(TestInputPanelBuild());
@@ -439,6 +441,190 @@ namespace UpperComputer.Tests
             catch (Exception ex)
             {
                 return Make("共线提示", false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestEndpointSnapWithGridEnabled()
+        {
+            const string name = "Endpoint snap with grid enabled";
+            try
+            {
+                bool nonIntSnapOk;
+                bool markerCenteredOk;
+                bool noticeOk;
+                double markerDx = double.NaN, markerDy = double.NaN;
+                GeoPoint capturedStart = null;
+                using (TestCanvas c = new TestCanvas())
+                {
+                    c.Width = 400;
+                    c.Height = 300;
+                    c.SnapToGrid = true;
+                    c.GridStepMm = 1.0;
+
+                    PolylineShape nearby = new PolylineShape { Id = "P20", Layer = "0" };
+                    nearby.Points.Add(new GeoPoint(2696.0807, 2366.9026));
+                    nearby.Points.Add(new GeoPoint(2705.0807, 2366.9026));
+
+                    GeoPoint corner = new GeoPoint(2705.1091, 2366.9026);
+                    PolylineShape target = new PolylineShape { Id = "P21", Layer = "0" };
+                    target.Points.Add(new GeoPoint(2696.1091, 2366.9026));
+                    target.Points.Add(corner);
+                    target.Points.Add(new GeoPoint(2705.1091, 2347.4026));
+
+                    c.SetShapes(new GeoShape[] { nearby, target });
+                    c.SetView(corner.X, corner.Y, 84.5);
+                    c.Tool = ToolMode.Line;
+
+                    GeoPoint cornerPx = c.Mapper.MachineToPixel(corner);
+                    int hx = (int)Math.Round(cornerPx.X);
+                    int hy = (int)Math.Round(cornerPx.Y);
+                    c.PressMove(hx, hy);
+                    noticeOk = c.Notice.Contains("端点");
+
+                    double sumX = 0, sumY = 0;
+                    int redCount = 0;
+                    using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(400, 300))
+                    {
+                        c.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 400, 300));
+                        for (int y = 0; y < 300; y++)
+                        {
+                            for (int x = 0; x < 400; x++)
+                            {
+                                System.Drawing.Color p = bmp.GetPixel(x, y);
+                                if (p.R > 200 && p.G < 120 && p.B < 80)
+                                {
+                                    sumX += x;
+                                    sumY += y;
+                                    redCount++;
+                                }
+                            }
+                        }
+                    }
+                    if (redCount > 0)
+                    {
+                        markerDx = (sumX / redCount) - cornerPx.X;
+                        markerDy = (sumY / redCount) - cornerPx.Y;
+                    }
+                    markerCenteredOk = redCount >= 16 && Math.Abs(markerDx) <= 1.0 && Math.Abs(markerDy) <= 1.0;
+
+                    c.PressLeft(hx, hy);
+                    c.PressMove(hx + 80, hy + 40);
+                    c.ReleaseLeft(hx + 80, hy + 40);
+                    LineShape drawn = c.Shapes.OfType<LineShape>().LastOrDefault();
+                    capturedStart = drawn == null ? null : drawn.Start;
+                    nonIntSnapOk = capturedStart != null
+                        && Math.Abs(capturedStart.X - corner.X) < 1e-4
+                        && Math.Abs(capturedStart.Y - corner.Y) < 1e-4;
+                }
+
+                bool drawnCornerOk;
+                using (TestCanvas c = new TestCanvas())
+                {
+                    c.Width = 500;
+                    c.Height = 400;
+                    c.Mapper = new CoordinateMapper(new MapConfig { OriginX = 50, OriginY = 350, Scale = 10, YFlip = true });
+                    c.SnapToGrid = true;
+                    c.GridStepMm = 1.0;
+                    c.Tool = ToolMode.Rectangle;
+
+                    GeoPoint c1Px = c.Mapper.MachineToPixel(new GeoPoint(10, 10));
+                    GeoPoint c2Px = c.Mapper.MachineToPixel(new GeoPoint(30, 25));
+                    c.PressLeft((int)Math.Round(c1Px.X), (int)Math.Round(c1Px.Y));
+                    c.ReleaseLeft((int)Math.Round(c2Px.X), (int)Math.Round(c2Px.Y));
+
+                    c.Tool = ToolMode.Line;
+                    int nearX = (int)Math.Round(c2Px.X);
+                    int nearY = (int)Math.Round(c2Px.Y) - 6;
+                    c.PressMove(nearX, nearY);
+                    c.PressLeft(nearX, nearY);
+                    c.PressMove(nearX + 60, nearY);
+                    c.ReleaseLeft(nearX + 60, nearY);
+
+                    LineShape drawn = c.Shapes.OfType<LineShape>().LastOrDefault();
+                    drawnCornerOk = drawn != null
+                        && Math.Abs(drawn.Start.X - 30.0) < 1e-4
+                        && Math.Abs(drawn.Start.Y - 25.0) < 1e-4;
+                }
+
+                bool ok = nonIntSnapOk && markerCenteredOk && noticeOk && drawnCornerOk;
+                return Make(name, ok, string.Format(
+                    "nonInt={0} ({1}), markerCenter={2} (dx={3:F2}, dy={4:F2}), notice={5}, drawnCorner={6}",
+                    nonIntSnapOk,
+                    capturedStart == null ? "null" : string.Format("{0:F4},{1:F4}", capturedStart.X, capturedStart.Y),
+                    markerCenteredOk, markerDx, markerDy, noticeOk, drawnCornerOk));
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestEndpointSnapFreshClickAndPolylineClose()
+        {
+            const string name = "Fresh-click snap and polyline close";
+            try
+            {
+                bool freshClickOk;
+                using (TestCanvas c = new TestCanvas())
+                {
+                    c.Width = 400;
+                    c.Height = 300;
+                    c.SnapToGrid = true;
+                    c.GridStepMm = 1.0;
+                    GeoPoint tip = new GeoPoint(12.35, 18.65);
+                    c.SetShapes(new GeoShape[] { MakeLine(0, 0, tip.X, tip.Y) });
+                    c.SetView(tip.X, tip.Y, 25.0);
+                    c.Tool = ToolMode.Line;
+
+                    GeoPoint tipPx = c.Mapper.MachineToPixel(tip);
+                    int tx = (int)Math.Round(tipPx.X);
+                    int ty = (int)Math.Round(tipPx.Y);
+                    c.PressLeft(tx, ty);
+                    c.ReleaseLeft(tx + 50, ty);
+
+                    LineShape drawn = c.Shapes.OfType<LineShape>().LastOrDefault();
+                    freshClickOk = drawn != null
+                        && Math.Abs(drawn.Start.X - tip.X) < 1e-4
+                        && Math.Abs(drawn.Start.Y - tip.Y) < 1e-4;
+                }
+
+                bool polyCloseOk;
+                bool finishClearOk;
+                using (TestCanvas c = new TestCanvas())
+                {
+                    c.Width = 400;
+                    c.Height = 300;
+                    c.SnapToGrid = false;
+                    c.SetView(15, 15, 25.0);
+                    c.Tool = ToolMode.Polyline;
+
+                    GeoPoint p0Px = c.Mapper.MachineToPixel(new GeoPoint(10.3, 10.4));
+                    GeoPoint p1Px = c.Mapper.MachineToPixel(new GeoPoint(20.3, 10.4));
+                    GeoPoint p2Px = c.Mapper.MachineToPixel(new GeoPoint(20.3, 18.4));
+                    c.PressLeft((int)Math.Round(p0Px.X), (int)Math.Round(p0Px.Y));
+                    c.PressLeft((int)Math.Round(p1Px.X), (int)Math.Round(p1Px.Y));
+                    c.PressLeft((int)Math.Round(p2Px.X), (int)Math.Round(p2Px.Y));
+
+                    int closeX = (int)Math.Round(p0Px.X) + 4;
+                    int closeY = (int)Math.Round(p0Px.Y) - 3;
+                    c.PressMove(closeX, closeY);
+                    c.PressLeft(closeX, closeY);
+                    c.PressRight(closeX, closeY);
+                    finishClearOk = string.IsNullOrEmpty(c.Notice);
+
+                    PolylineShape pl = c.Shapes.OfType<PolylineShape>().LastOrDefault();
+                    polyCloseOk = pl != null && pl.Points.Count == 4
+                        && Math.Abs(pl.Points[3].X - pl.Points[0].X) < 1e-4
+                        && Math.Abs(pl.Points[3].Y - pl.Points[0].Y) < 1e-4;
+                }
+
+                bool ok = freshClickOk && polyCloseOk && finishClearOk;
+                return Make(name, ok, string.Format("freshClick={0}, polyClose={1}, finishClear={2}",
+                    freshClickOk, polyCloseOk, finishClearOk));
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
             }
         }
 

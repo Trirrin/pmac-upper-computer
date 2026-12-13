@@ -206,6 +206,7 @@ namespace UpperComputer.Ui
         {
             Mapper.Config.Scale = Math.Max(0.001, Math.Min(scale, 500));
             ApplyOriginForCenter(cx, cy);
+            RefreshSnapAfterViewChange();
             Invalidate();
         }
 
@@ -239,6 +240,7 @@ namespace UpperComputer.Ui
             double cx = (minX + maxX) / 2.0;
             double cy = (minY + maxY) / 2.0;
             ApplyOriginForCenter(cx, cy);
+            RefreshSnapAfterViewChange();
             Invalidate();
         }
 
@@ -247,6 +249,7 @@ namespace UpperComputer.Ui
             Mapper.Config.Scale = 10;
             Mapper.Config.OriginX = 80;
             Mapper.Config.OriginY = Math.Max(Height - 80, 120);
+            RefreshSnapAfterViewChange();
             Invalidate();
         }
 
@@ -270,6 +273,7 @@ namespace UpperComputer.Ui
             Mapper.Config.OriginY = Mapper.Config.YFlip
                 ? px.Y + before.Y * s
                 : px.Y - before.Y * s;
+            RefreshSnapAfterViewChange();
             Invalidate();
         }
 
@@ -432,9 +436,9 @@ namespace UpperComputer.Ui
                 }
             }
 
-            UpdateAdvisor(RawMachine(e.Location));
+            bool snapChanged = UpdateAdvisor(e.Location);
 
-            if (ShowMouseReadout || _dragging || _polyPoints.Count > 0 || _arcPoints.Count > 0)
+            if (snapChanged || ShowMouseReadout || _dragging || _polyPoints.Count > 0 || _arcPoints.Count > 0)
             {
                 Invalidate();
             }
@@ -447,23 +451,32 @@ namespace UpperComputer.Ui
             Invalidate();
         }
 
-        /// <summary>刷新吸附点与几何提示：端点、边上、同坐标线，圆工具追加相切判断。</summary>
-        private void UpdateAdvisor(GeoPoint raw)
+        /// <summary>Probe geometry snap against the exact cursor position before falling back to grid snap.</summary>
+        private bool UpdateAdvisor(Point px)
         {
-            _dragCurMm = raw;
-            double tolMm = 8.0 / Math.Max(Mapper.Config.Scale, 1e-6);
-            SnapResult snap = GeometryAdvisor.Probe(raw, Shapes, tolMm);
+            bool prevHasSnap = _hasSnap;
+            GeoPoint prevSnap = _snapMm;
+            string prevNotice = _notice;
+
+            GeoPoint exactMm;
+            SnapResult snap = ProbeAt(px, out exactMm);
+
             if (snap.HasPoint)
             {
                 _snapMm = snap.Point;
                 _hasSnap = true;
                 _dragCurMm = snap.Point;
+                _noticeHoldTicks = 0;
                 SetNotice(snap.Notice);
             }
             else
             {
                 _hasSnap = false;
-                SetNotice(string.Empty);
+                _dragCurMm = ApplyGridSnap(exactMm);
+                if (_noticeHoldTicks == 0)
+                {
+                    SetNotice(string.Empty);
+                }
             }
 
             if (_tool == ToolMode.Circle && _dragging)
@@ -471,11 +484,32 @@ namespace UpperComputer.Ui
                 double r = Distance(_dragStartMm, _dragCurMm);
                 string notice;
                 double snapped;
-                if (GeometryAdvisor.TryTangent(_dragStartMm, r, Shapes, tolMm, out snapped, out notice))
+                if (GeometryAdvisor.TryTangent(_dragStartMm, r, Shapes, SnapToleranceMm(), out snapped, out notice))
                 {
                     _dragCurMm = PointAlong(_dragStartMm, _dragCurMm, snapped);
+                    _hasSnap = false;
+                    _noticeHoldTicks = 0;
                     SetNotice(notice);
                 }
+            }
+
+            bool snapChanged = _hasSnap != prevHasSnap || _notice != prevNotice;
+            if (!snapChanged && _hasSnap)
+            {
+                snapChanged = Math.Abs(_snapMm.X - prevSnap.X) > 1e-9 || Math.Abs(_snapMm.Y - prevSnap.Y) > 1e-9;
+            }
+            return snapChanged;
+        }
+
+        private void RefreshSnapAfterViewChange()
+        {
+            if (_mouseInside)
+            {
+                UpdateAdvisor(_cursorPx);
+            }
+            else if (_hasSnap)
+            {
+                ClearNotice();
             }
         }
 
@@ -656,6 +690,7 @@ namespace UpperComputer.Ui
         {
             Mapper.Config.OriginX += dx;
             Mapper.Config.OriginY += dy;
+            RefreshSnapAfterViewChange();
             Invalidate();
         }
 
@@ -674,6 +709,7 @@ namespace UpperComputer.Ui
                 AddShape(pl);
             }
             _polyPoints.Clear();
+            ClearNotice();
             Invalidate();
         }
 
@@ -735,25 +771,69 @@ namespace UpperComputer.Ui
             return prefix + _seq.ToString();
         }
 
-        private GeoPoint RawMachine(Point px)
+        private double SnapToleranceMm()
         {
-            GeoPoint m = Mapper.PixelToMachine(new GeoPoint(px.X, px.Y));
+            return 8.0 / Math.Max(Mapper.Config.Scale, 1e-6);
+        }
+
+        private GeoPoint ApplyGridSnap(GeoPoint m)
+        {
             if (SnapToGrid && GridStepMm > 0)
             {
-                m.X = Math.Round(m.X / GridStepMm) * GridStepMm;
-                m.Y = Math.Round(m.Y / GridStepMm) * GridStepMm;
+                return new GeoPoint(
+                    Math.Round(m.X / GridStepMm) * GridStepMm,
+                    Math.Round(m.Y / GridStepMm) * GridStepMm);
             }
             return m;
         }
 
+        private SnapResult ProbeAt(Point px, out GeoPoint exactMm)
+        {
+            exactMm = Mapper.PixelToMachine(new GeoPoint(px.X, px.Y));
+            double tolMm = SnapToleranceMm();
+            SnapResult snap = GeometryAdvisor.Probe(exactMm, Shapes, tolMm);
+
+            if (_tool == ToolMode.Polyline && _polyPoints.Count >= 2)
+            {
+                double bestD = snap.HasPoint && snap.Kind == SnapKind.KeyPoint
+                    ? Distance(exactMm, snap.Point)
+                    : tolMm;
+                GeoPoint best = null;
+                for (int i = 0; i < _polyPoints.Count - 1; i++)
+                {
+                    double d = Distance(exactMm, _polyPoints[i]);
+                    if (d <= bestD)
+                    {
+                        bestD = d;
+                        best = _polyPoints[i];
+                    }
+                }
+                if (best != null)
+                {
+                    snap = new SnapResult(new GeoPoint(best.X, best.Y))
+                    {
+                        HasPoint = true,
+                        Kind = SnapKind.KeyPoint,
+                        Notice = "吸附到当前折线的端点"
+                    };
+                }
+            }
+            return snap;
+        }
+
         private GeoPoint ToMachine(Point px)
         {
-            GeoPoint m = RawMachine(px);
-            if (_hasSnap && _tool != ToolMode.Select)
+            if (_tool != ToolMode.Select)
             {
-                return new GeoPoint(_snapMm.X, _snapMm.Y);
+                GeoPoint exactMm;
+                SnapResult snap = ProbeAt(px, out exactMm);
+                if (snap.HasPoint)
+                {
+                    return new GeoPoint(snap.Point.X, snap.Point.Y);
+                }
+                return ApplyGridSnap(exactMm);
             }
-            return m;
+            return ApplyGridSnap(Mapper.PixelToMachine(new GeoPoint(px.X, px.Y)));
         }
 
         private static double Distance(GeoPoint a, GeoPoint b)
