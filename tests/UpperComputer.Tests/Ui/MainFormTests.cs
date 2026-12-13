@@ -80,5 +80,20 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsFalse(form.HasTopLevelMenu("帮助"));
             }
         }
+
+        [TestMethod]
+        public void DisconnectedStartup_DisplaysNAInStatusPanel()
+        {
+            using (TestMainForm form = new TestMainForm())
+            {
+                Label posLabel = form.FindStatusValueLabel("当前坐标");
+                Label homeLabel = form.FindStatusValueLabel("回零状态");
+
+                Assert.IsNotNull(posLabel);
+                Assert.IsNotNull(homeLabel);
+                Assert.AreEqual("N/A", posLabel.Text);
+                Assert.AreEqual("N/A", homeLabel.Text);
+            }
+        }
     }
 }

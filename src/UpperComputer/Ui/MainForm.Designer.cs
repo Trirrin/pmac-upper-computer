@@ -411,11 +411,11 @@ namespace UpperComputer.Ui
 
             this.lblPosTitle.Text = "当前坐标";
             this.lblPosTitle.Location = new Point(15, 30);
-            this.lblPos.Text = "X=0.00  Y=0.00";
+            this.lblPos.Text = "N/A";
             this.lblPos.Location = new Point(15, 52);
             this.lblHomeTitle.Text = "回零状态";
             this.lblHomeTitle.Location = new Point(15, 90);
-            this.lblHome.Text = "未回零";
+            this.lblHome.Text = "N/A";
             this.lblHome.Location = new Point(15, 112);
             this.lblCountTitle.Text = "图元数量";
             this.lblCountTitle.Location = new Point(15, 150);

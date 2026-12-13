@@ -8,27 +8,16 @@ namespace UpperComputer.Tests.Services
     public class PmacServiceTests
     {
         [TestMethod]
-        public void Connect_ReturnsTrue()
+        public void GetStatus_BeforeConnect_ReportsNoPositionOrHomedState()
         {
-            IPmacService service = new MockPmacService();
-
-            bool connected = service.Connect();
-
-            Assert.IsTrue(connected, "MockPmacService.Connect() should succeed.");
-            Assert.IsTrue(service.IsConnected);
-        }
-
-        [TestMethod]
-        public void GetStatus_AfterConnect_ReturnsReadableStatus()
-        {
-            IPmacService service = new MockPmacService();
-            Assert.IsTrue(service.Connect());
+            IPmacService service = new PmacPcommService();
 
             MachineStatus status = service.GetStatus();
 
-            Assert.IsNotNull(status);
-            Assert.IsTrue(status.IsHomed);
-            Assert.IsFalse(string.IsNullOrEmpty(status.ConnectionText));
+            Assert.IsFalse(service.IsConnected);
+            Assert.IsNull(status.PosX);
+            Assert.IsNull(status.PosY);
+            Assert.IsNull(status.IsHomed);
         }
     }
 }

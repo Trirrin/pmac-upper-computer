@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
@@ -77,6 +78,22 @@ namespace UpperComputer.Tests.Helpers
             KeyEventArgs e = new KeyEventArgs(keyData);
             OnKeyDown(e);
             return e.Handled;
+        }
+
+        public Label FindStatusValueLabel(string title)
+        {
+            GroupBox statusGroup = Controls.OfType<GroupBox>().FirstOrDefault(g => g.Text == "状态");
+            if (statusGroup == null)
+            {
+                return null;
+            }
+            List<Label> labels = statusGroup.Controls.OfType<Label>().ToList();
+            int titleIndex = labels.FindIndex(l => l.Text == title);
+            if (titleIndex < 0 || titleIndex + 1 >= labels.Count)
+            {
+                return null;
+            }
+            return labels[titleIndex + 1];
         }
 
         private ToolStripItem FindToolbarButton(string text)

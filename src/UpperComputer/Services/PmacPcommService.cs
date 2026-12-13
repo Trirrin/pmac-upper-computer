@@ -5,9 +5,8 @@ using PCOMMSERVERLib;
 namespace UpperComputer.Services
 {
     /// <summary>
-    /// PcommServer 通信封装。调用方式对照示例工程 Form1.cs：
-    /// SelectDevice → Open → GetResponse / GetResponseEx；关闭时 Close。
-    /// 第二阶段只保留骨架与异常保护，真实链路待连板调试。
+    /// PcommServer COM transport: SelectDevice -> Open -> GetResponse / GetResponseEx; Close on disconnect.
+    /// Machine position and homed state are not read yet, so GetStatus reports them as unavailable.
     /// </summary>
     public class PmacPcommService : IPmacService
     {
@@ -74,19 +73,8 @@ namespace UpperComputer.Services
 
         public MachineStatus GetStatus()
         {
-            double px = 0, py = 0;
-            if (IsConnected)
-            {
-                double.TryParse(ReadVariable("M211"), out px);
-                double.TryParse(ReadVariable("M212"), out py);
-            }
-
             return new MachineStatus
             {
-                PosX = px,
-                PosY = py,
-                IsHomed = IsConnected,
-                AlarmText = "无",
                 ConnectionText = IsConnected ? "PcommServer 已连接" : "未连接"
             };
         }

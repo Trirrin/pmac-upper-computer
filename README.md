@@ -19,7 +19,7 @@
 | 布局 | 无状态栏：底部只有一条 34 px 无外框输入条并紧贴窗口下沿，其余区域全部是画布；操作结果与输入错误改在画布右下提示牌停留 3 秒 | 自动 |
 | 文件 | 打开 **DWG / DXF**（ACadSharp 统一解析，DWG 覆盖 R14~2018，含块引用、样条、椭圆、ByLayer 颜色与机械标注过滤）、`.ucg` 工程、保存 / 另存为、**导出 DXF / 导出 DWG 图纸**（AC1032 毫米制，主流 CAD 可直接打开）；有图元且被修改时标题带 `*`，关闭、新建、打开前才询问保存（空白画布不打扰） | 文件菜单 |
 | 对接 | 导出 PMAC 运动程序（`&1` / `CLOSE` / `OPEN PROG` / `ABS` / `LINEAR` / `TA` / `TM`） | 文件 → 导出 PMAC |
-| 通信 | Mock 通信（默认，状态每 100 ms 刷新）+ PcommServer 封装骨架（待接板启用） | 连接 / 断开 |
+| 通信 | `PmacPcommService`（PcommServer COM 封装，未接板或未读到数据时状态面板显示 `N/A`） | 连接 / 断开 |
 
 ---
 
@@ -78,7 +78,7 @@ $p.ExitCode
 
 | 测试类 | 覆盖范围 | 用例数 |
 | --- | --- | --- |
-| `Services/PmacServiceTests` | `MockPmacService` 连接与状态读取 | 2 |
+| `Services/PmacServiceTests` | `PmacPcommService` 未连接时状态字段返回空 | 1 |
 | `Services/CoordinateMapperTests` | 像素 ↔ 机床坐标映射往返精度 | 1 |
 | `Services/DxfParserTests` | DXF 基础实体识别、块引用展开与图层继承、样条/椭圆采样 | 4 |
 | `Services/DwgParserTests` | 机械标注过滤、英寸制块单位/基点/阵列缩放、具名块计数排除匿名块 | 3 |
@@ -91,7 +91,7 @@ $p.ExitCode
 | `Ui/CanvasSnapTests` | 开启网格时优先端点吸附与标记居中、直接点击吸附、折线闭合与提示清理 | 2 |
 | `Ui/CanvasViewAndRenderingTests` | 适应窗口居中、未完成预览渲染、坐标轴与读数、刻度自适应、平移、浅圆弧包围盒/夹点/`YFlip=false` 矩形 | 6 |
 | `Ui/CoordinateInputPanelTests` | 五类图元数值构造与非法参数拒绝、纯数字连写与多分隔符解析、圆弧终角规约与窄窗口分项布局 | 3 |
-| `Ui/MainFormTests` | 载入/新建清撤销栈与视图操作不置脏、输入框 Delete/Ctrl+Z 快捷键隔离、生产界面不暴露自检控件 | 3 |
+| `Ui/MainFormTests` | 载入/新建清撤销栈与视图操作不置脏、输入框 Delete/Ctrl+Z 快捷键隔离、生产界面不暴露自检控件、未连接时状态面板显示 `N/A` | 4 |
 
 UI 测试类统一标注 `[STATestClass]`，通过 `Helpers/TestCanvas` 与 `Helpers/TestMainForm` 在无人工点按环境下驱动。
 
@@ -101,7 +101,7 @@ UI 测试类统一标注 `[STATestClass]`，通过 `Helpers/TestCanvas` 与 `Hel
 
 | 步骤 | 操作 | 预期结果 |
 | --- | --- | --- |
-| 1 | 双击 exe 启动 | 界面原始比例 10 px/mm，网格 1 mm，状态栏"未连接" |
+| 1 | 双击 exe 启动 | 界面原始比例 10 px/mm，网格 1 mm，右侧状态面板的"当前坐标"与"回零状态"为 `N/A`（未连接下位机） |
 | 2 | 左侧点"直线"，在画布上按住左键拖 | 拖拽时虚线预览，松开后生成实线，图元数 +1 |
 | 3 | 点"圆"，从圆心向外拖 | 预览圆随半径变化，松开生成圆 |
 | 4 | 点"圆弧"，依次点起点、终点、弧上一点 | 第 1 点后有弦预览；第 2 点后直接按三点实时预览弧与半径；第 3 点落下生成圆弧 |
@@ -152,10 +152,10 @@ UpperComputer.sln
 │  │  ├─ GeoPoint / GeoShape / LineShape / CircleShape / RectangleShape / ArcShape / PolylineShape
 │  │  ├─ BlockRef                块实例参数（块名、插入点、比例、旋转、图元数）
 │  │  ├─ MapConfig               映射参数（原点、比例、Y 翻转）
-│  │  └─ MachineStatus           下位机状态（X/Y/回零/报警）
+│  │  └─ MachineStatus           下位机状态（X/Y/回零/报警；未读到的数据为 null，面板显示 `N/A`）
 │  ├─ Services/
-│  │  ├─ IPmacService / MockPmacService / PmacPcommService   通信三层
-│  │  ├─ ICadParser / MockCadParser                         解析接口与 Mock
+│  │  ├─ IPmacService / PmacPcommService                     PMAC 通信接口与 PcommServer 封装
+│  │  ├─ ICadParser                                          CAD 文件解析接口
 │  │  ├─ CadFileParser           按扩展名分派 dwg / dxf / ucg 的统一入口
 │  │  ├─ DxfParser               DXF 解析（经 ACadSharp 读取并复用 DwgParser 映射）
 │  │  ├─ DwgParser               DWG 解析与统一实体映射（ACadSharp，R14~2018，含机械标注过滤）
@@ -273,7 +273,7 @@ CLOSE
 
 ## 10. 接板改造点（第三阶段）
 
-1. `MainForm` 支持在 `MockPmacService` 与 `PmacPcommService` 间切换，并将轮询与下发迁移到独立通信线程。
+1. 将 `PmacPcommService` 的轮询与下发迁移到独立通信线程。
 2. `PmacPcommService.Connect()` 内依次 `SelectDevice(0, out …)` → `Open(…)`；`SendCommand` 走 `Pmac.GetResponse`。
 3. 点动/回零/停止指令经 `IPmacService.SendCommand` 下发（本机仅 #1/#2 两轴，紧急下电走 `#1K #2K` / `^K`，勿用 `J/` 当下电，因 `J/` 会使开环电机重新闭环）。
-4. 状态刷新需改为读 `#1P`/`#2P`（counts，1000 cts = 1 mm）或 `M162`/`M262 ÷ 3072`，配合 `M139`/`M239`（驱动器使能）、`M145`/`M245`（回零完成）与 `#n?` 限位/报错状态（当前 `PmacPcommService.cs` 内的 `M211`/`M212` 为占位，接板前须替换）。
+4. 在 `PmacPcommService.GetStatus()` 中接入真实下位机状态读取：`#1P`/`#2P`（counts，1000 cts = 1 mm）或 `M162`/`M262 ÷ 3072` 填充坐标，配合 `M139`/`M239`（驱动器使能）、`M145`/`M245`（回零完成）与 `#n?` 限位/报错状态（接入前统一留空并显示 `N/A`）。

@@ -21,8 +21,7 @@ namespace UpperComputer.Ui
         {
             InitializeComponent();
 
-            // Default to MockPmacService until connected to PMAC hardware via PmacPcommService.
-            _service = new MockPmacService();
+            _service = new PmacPcommService();
             canvasPanel1.Mapper = new CoordinateMapper(new MapConfig());
             canvasPanel1.SelectionChanged += CanvasSelectionChanged;
             canvasPanel1.ShapesChanged += CanvasShapesChanged;
@@ -512,8 +511,12 @@ namespace UpperComputer.Ui
             }
 
             tsslConnection.Text = status.ConnectionText;
-            lblPos.Text = string.Format("X={0:F2}  Y={1:F2}", status.PosX, status.PosY);
-            lblHome.Text = status.IsHomed ? "已回零" : "未回零";
+            lblPos.Text = status.PosX.HasValue && status.PosY.HasValue
+                ? string.Format("X={0:F2}  Y={1:F2}", status.PosX.Value, status.PosY.Value)
+                : "N/A";
+            lblHome.Text = status.IsHomed.HasValue
+                ? (status.IsHomed.Value ? "已回零" : "未回零")
+                : "N/A";
         }
 
         private void SetMotionMenuEnabled(bool enabled)
