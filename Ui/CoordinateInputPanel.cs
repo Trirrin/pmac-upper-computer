@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
 using UpperComputer.Models;
+using UpperComputer.Services;
 
 namespace UpperComputer.Ui
 {
@@ -145,6 +146,29 @@ namespace UpperComputer.Ui
             _switchButton.Left = right - _switchButton.Width;
             _addButton.Left = _switchButton.Left - 8 - _addButton.Width;
             _compactBox.Width = Math.Max(_addButton.Left - _compactBox.Left - 10, 120);
+
+            int idx = Math.Max(_typeBox.SelectedIndex, 0);
+            if (_compact || idx == 4)
+            {
+                return;
+            }
+            int count = Specs[idx].Length;
+            int startX = 100;
+            int avail = _addButton.Left - startX - 8;
+            if (avail <= 0)
+            {
+                return;
+            }
+            int slot = Math.Min(118, avail / count);
+            for (int i = 0; i < count; i++)
+            {
+                int x = startX + i * slot;
+                int labelW = Math.Min(_labels[i].PreferredWidth + 4, Math.Max(28, slot - 32));
+                _labels[i].Left = x;
+                _boxes[i].Left = x + labelW;
+                int maxBoxW = Math.Max(28, slot - labelW - 6);
+                _boxes[i].Width = Math.Min(62, maxBoxW);
+            }
         }
 
         private void ApplyType()
@@ -403,17 +427,19 @@ namespace UpperComputer.Ui
                         error = "起始角与终止角不能相同";
                         return false;
                     }
-                    while (a2 <= a1)
+                    double sweep = GeometryAdvisor.Norm360(a2 - a1);
+                    if (sweep < 1e-9)
                     {
-                        a2 += 360;
+                        sweep = 360.0;
                     }
+                    double start = GeometryAdvisor.Norm360(a1);
                     ArcShape a = new ArcShape();
                     a.Layer = "输入";
                     a.Color = color;
                     a.Center = new GeoPoint(v[0], v[1]);
                     a.Radius = v[2];
-                    a.StartAngle = a1;
-                    a.EndAngle = a2;
+                    a.StartAngle = start;
+                    a.EndAngle = start + sweep;
                     shape = a;
                     return true;
                 }

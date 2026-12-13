@@ -204,11 +204,11 @@ namespace UpperComputer.Ui
             this.newToolStripMenuItem.Text = "新建";
             this.newToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.N;
             this.newToolStripMenuItem.Click += new System.EventHandler(this.newToolStripMenuItem_Click);
-            this.openDxfToolStripMenuItem.Text = "打开 DXF…";
+            this.openDxfToolStripMenuItem.Text = "打开 CAD 图纸…";
             this.openDxfToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.O;
             this.openDxfToolStripMenuItem.Click += new System.EventHandler(this.btnOpen_Click);
             this.openProjectToolStripMenuItem.Text = "打开工程…";
-            this.openProjectToolStripMenuItem.Click += new System.EventHandler(this.btnOpen_Click);
+            this.openProjectToolStripMenuItem.Click += new System.EventHandler(this.openProjectToolStripMenuItem_Click);
             this.saveToolStripMenuItem.Text = "保存工程";
             this.saveToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.S;
             this.saveToolStripMenuItem.Click += new System.EventHandler(this.btnSave_Click);

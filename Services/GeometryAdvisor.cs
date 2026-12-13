@@ -197,11 +197,7 @@ namespace UpperComputer.Services
                     {
                         bestDiff = diff;
                         snappedRadius = cand[k];
-                        string kind = k == 0 ? "外切" : (k == 1 ? "外切" : "内切");
-                        if (k == 2)
-                        {
-                            kind = "内切";
-                        }
+                        string kind = k == 0 ? "外切" : "内切";
                         notice = string.Format("与{0}相切（{1}，R={2:F2}）", LabelOf(shapes[i]), kind, cand[k]);
                     }
                 }
@@ -468,6 +464,88 @@ namespace UpperComputer.Services
             center = null;
             radius = 0;
             return false;
+        }
+
+        private static readonly double[] CardinalAngles = { 0.0, 90.0, 180.0, 270.0 };
+
+        /// <summary>Tight axis-aligned bounding box in machine coordinates.</summary>
+        public static void GetBounds(GeoShape shape, out double left, out double bottom, out double right, out double top)
+        {
+            switch (shape.Type)
+            {
+                case ShapeType.Line:
+                {
+                    LineShape l = (LineShape)shape;
+                    left = Math.Min(l.Start.X, l.End.X);
+                    right = Math.Max(l.Start.X, l.End.X);
+                    bottom = Math.Min(l.Start.Y, l.End.Y);
+                    top = Math.Max(l.Start.Y, l.End.Y);
+                    return;
+                }
+                case ShapeType.Circle:
+                {
+                    CircleShape c = (CircleShape)shape;
+                    left = c.Center.X - c.Radius;
+                    right = c.Center.X + c.Radius;
+                    bottom = c.Center.Y - c.Radius;
+                    top = c.Center.Y + c.Radius;
+                    return;
+                }
+                case ShapeType.Arc:
+                {
+                    ArcShape a = (ArcShape)shape;
+                    double sweep = SweepOf(a);
+                    GeoPoint p1 = PointOnArc(a, a.StartAngle);
+                    GeoPoint p2 = PointOnArc(a, a.StartAngle + sweep);
+                    left = Math.Min(p1.X, p2.X);
+                    right = Math.Max(p1.X, p2.X);
+                    bottom = Math.Min(p1.Y, p2.Y);
+                    top = Math.Max(p1.Y, p2.Y);
+                    for (int i = 0; i < CardinalAngles.Length; i++)
+                    {
+                        double rel = Norm360(CardinalAngles[i] - a.StartAngle);
+                        if (rel <= sweep + 1e-9)
+                        {
+                            GeoPoint cp = PointOnArc(a, CardinalAngles[i]);
+                            left = Math.Min(left, cp.X);
+                            right = Math.Max(right, cp.X);
+                            bottom = Math.Min(bottom, cp.Y);
+                            top = Math.Max(top, cp.Y);
+                        }
+                    }
+                    return;
+                }
+                case ShapeType.Rectangle:
+                {
+                    RectangleShape rc = (RectangleShape)shape;
+                    left = rc.Left;
+                    right = rc.Right;
+                    bottom = rc.Bottom;
+                    top = rc.Top;
+                    return;
+                }
+                default:
+                {
+                    PolylineShape pl = (PolylineShape)shape;
+                    if (pl.Points.Count == 0)
+                    {
+                        left = right = bottom = top = 0;
+                        return;
+                    }
+                    left = double.MaxValue;
+                    right = double.MinValue;
+                    bottom = double.MaxValue;
+                    top = double.MinValue;
+                    foreach (GeoPoint p in pl.Points)
+                    {
+                        left = Math.Min(left, p.X);
+                        right = Math.Max(right, p.X);
+                        bottom = Math.Min(bottom, p.Y);
+                        top = Math.Max(top, p.Y);
+                    }
+                    return;
+                }
+            }
         }
     }
 }

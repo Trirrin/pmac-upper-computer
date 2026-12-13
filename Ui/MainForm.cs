@@ -153,6 +153,11 @@ namespace UpperComputer.Ui
             canvasPanel1.FlashNotice(text);
         }
 
+        private void UpdateScaleLabel()
+        {
+            lblScale.Text = canvasPanel1.Mapper.Config.Scale.ToString("F2") + " px/mm";
+        }
+
         private void canvasPanel1_MouseMove(object sender, MouseEventArgs e)
         {
             GeoPoint m = canvasPanel1.Mapper.PixelToMachine(new GeoPoint(e.X, e.Y));
@@ -161,7 +166,8 @@ namespace UpperComputer.Ui
 
         private void canvasPanel1_MouseClick(object sender, MouseEventArgs e)
         {
-            CanvasShapesChanged();        }
+            UpdateScaleLabel();
+        }
 
         // ---------------- 文件 ----------------
 
@@ -172,7 +178,7 @@ namespace UpperComputer.Ui
                 return;
             }
             _loading = true;
-            canvasPanel1.ClearAll();
+            canvasPanel1.ResetDocument(null);
             _loading = false;
             _projectPath = null;
             SetDirty(false);
@@ -180,43 +186,30 @@ namespace UpperComputer.Ui
 
         private void btnOpen_Click(object sender, EventArgs e)
         {
+            OpenFile(false);
+        }
+
+        private void openProjectToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            OpenFile(true);
+        }
+
+        private void OpenFile(bool projectFirst)
+        {
             if (HasUnsavedChanges && !ConfirmDiscard())
             {
                 return;
             }
             using (OpenFileDialog dlg = new OpenFileDialog())
             {
-                dlg.Title = "打开图形文件";
+                dlg.Title = projectFirst ? "打开工程文件" : "打开图形文件";
                 dlg.Filter = "CAD 图纸|*.dwg;*.dxf|DWG 图纸|*.dwg|DXF 图纸|*.dxf|工程文件|*.ucg|所有文件|*.*";
+                dlg.FilterIndex = projectFirst ? 4 : 1;
                 if (dlg.ShowDialog(this) != DialogResult.OK)
                 {
                     return;
                 }
-                try
-                {
-                    _loading = true;
-                    if (string.Equals(Path.GetExtension(dlg.FileName), ShapeFile.Extension, StringComparison.OrdinalIgnoreCase))
-                    {
-                        canvasPanel1.SetShapes(ShapeFile.Load(dlg.FileName));
-                        _projectPath = dlg.FileName;
-                    }
-                    else
-                    {
-                        List<GeoShape> shapes = CadFileParser.Parse(dlg.FileName);
-                        canvasPanel1.SetShapes(shapes);
-                        _projectPath = null;
-                    }
-                    canvasPanel1.FitToView();
-                    _loading = false;
-                    SetAlarm(string.Format("已导入 {0} 个图元", canvasPanel1.Shapes.Count));
-                    CanvasShapesChanged();
-                    SetDirty(false);
-                }
-                catch (Exception ex)
-                {
-                    _loading = false;
-                    MessageBox.Show(ex.Message, "导入失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
+                LoadFile(dlg.FileName);
             }
         }
 
@@ -285,7 +278,7 @@ namespace UpperComputer.Ui
             {
                 return true;
             }
-            return SaveAs();
+            return SaveCurrent();
         }
 
         /// <summary>坐标输入条：常驻底部；Ctrl+I 首次聚焦输入框，再按一次收起。</summary>
@@ -438,25 +431,25 @@ namespace UpperComputer.Ui
         private void btnFit_Click(object sender, EventArgs e)
         {
             canvasPanel1.FitToView();
-            CanvasShapesChanged();
+            UpdateScaleLabel();
         }
 
         private void zoomInToolStripMenuItem_Click(object sender, EventArgs e)
         {
             canvasPanel1.Zoom(1.25);
-            CanvasShapesChanged();
+            UpdateScaleLabel();
         }
 
         private void zoomOutToolStripMenuItem_Click(object sender, EventArgs e)
         {
             canvasPanel1.Zoom(0.8);
-            CanvasShapesChanged();
+            UpdateScaleLabel();
         }
 
         private void resetViewToolStripMenuItem_Click(object sender, EventArgs e)
         {
             canvasPanel1.ResetView();
-            CanvasShapesChanged();
+            UpdateScaleLabel();
         }
 
         private void gridToolStripMenuItem_Click(object sender, EventArgs e)
@@ -543,15 +536,37 @@ namespace UpperComputer.Ui
             stopToolStripMenuItem.Enabled = enabled;
         }
 
+        private bool IsTextInputFocused()
+        {
+            return ActiveControl is TextBoxBase;
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (IsTextInputFocused() && (keyData == Keys.Delete || keyData == (Keys.Control | Keys.Z)))
+            {
+                return false;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         private void MainForm_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyCode == Keys.Delete)
             {
+                if (IsTextInputFocused())
+                {
+                    return;
+                }
                 canvasPanel1.DeleteSelected();
                 e.Handled = true;
             }
             else if (e.Control && e.KeyCode == Keys.Z)
             {
+                if (IsTextInputFocused())
+                {
+                    return;
+                }
                 canvasPanel1.Undo();
                 e.Handled = true;
             }
@@ -607,18 +622,18 @@ namespace UpperComputer.Ui
                 _loading = true;
                 if (string.Equals(Path.GetExtension(path), ShapeFile.Extension, StringComparison.OrdinalIgnoreCase))
                 {
-                    canvasPanel1.SetShapes(ShapeFile.Load(path));
+                    canvasPanel1.ResetDocument(ShapeFile.Load(path));
                     _projectPath = path;
                 }
                 else
                 {
-                    canvasPanel1.SetShapes(CadFileParser.Parse(path));
+                    canvasPanel1.ResetDocument(CadFileParser.Parse(path));
                     _projectPath = null;
                 }
                 canvasPanel1.FitToView();
                 _loading = false;
                 SetAlarm(string.Format("已导入 {0} 个图元", canvasPanel1.Shapes.Count));
-                CanvasShapesChanged();
+                UpdateScaleLabel();
                 SetDirty(false);
             }
             catch (Exception ex)

@@ -5,10 +5,7 @@ using UpperComputer.Models;
 
 namespace UpperComputer.Services
 {
-    /// <summary>
-    /// CAD 文件的统一入口：按扩展名分派到 DWG（ACadSharp）、DXF（自研解析器）与 .ucg 工程。
-    /// 界面打开、命令行 --parse / --nc / --dxf 都走这里，避免三处各判断一次扩展名。
-    /// </summary>
+    /// <summary>Dispatches DWG/DXF (ACadSharp) and .ucg files by extension.</summary>
     public static class CadFileParser
     {
         public static List<GeoShape> Parse(string path)

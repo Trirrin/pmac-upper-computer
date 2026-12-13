@@ -60,8 +60,7 @@ namespace UpperComputer.Services
                     }
                     else
                     {
-                        shapes[i] = Ellipse(center, c.Radius * Math.Abs(sx), c.Radius * Math.Abs(sy),
-                            c.Id, c.Layer, c.Color);
+                        shapes[i] = TransformedCircle(c, tx, ty, sx, sy, cos, sin);
                     }
                 }
                 else if (s.Type == ShapeType.Arc)
@@ -75,10 +74,23 @@ namespace UpperComputer.Services
                         {
                             sweep += 360;
                         }
-                        double start = a.StartAngle;
-                        if (sx * sy < 0)
+                        double end = a.StartAngle + sweep;
+                        double start;
+                        if (sx < 0 && sy < 0)
                         {
-                            start = 180 - a.EndAngle;
+                            start = a.StartAngle + 180;
+                        }
+                        else if (sx < 0)
+                        {
+                            start = 180 - end;
+                        }
+                        else if (sy < 0)
+                        {
+                            start = -end;
+                        }
+                        else
+                        {
+                            start = a.StartAngle;
                         }
                         a.Center = center;
                         a.Radius = a.Radius * Math.Abs(sx);
@@ -202,14 +214,15 @@ namespace UpperComputer.Services
             return p;
         }
 
-        public static PolylineShape Ellipse(GeoPoint center, double rx, double ry, string id, string layer, Color color)
+        public static PolylineShape TransformedCircle(CircleShape c, double tx, double ty, double sx, double sy, double cos, double sin)
         {
-            PolylineShape p = new PolylineShape { Id = id, Layer = layer, Color = color };
+            PolylineShape p = new PolylineShape { Id = c.Id, Layer = c.Layer, Color = c.Color };
             const int steps = 96;
             for (int i = 0; i <= steps; i++)
             {
                 double t = 2 * Math.PI * i / steps;
-                p.Points.Add(new GeoPoint(center.X + rx * Math.Cos(t), center.Y + ry * Math.Sin(t)));
+                GeoPoint q = new GeoPoint(c.Center.X + c.Radius * Math.Cos(t), c.Center.Y + c.Radius * Math.Sin(t));
+                p.Points.Add(Map(q, tx, ty, sx, sy, cos, sin));
             }
             return p;
         }

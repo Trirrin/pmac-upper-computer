@@ -129,8 +129,24 @@ namespace UpperComputer.Ui
         public void SetShapes(IEnumerable<GeoShape> shapes)
         {
             PushUndo();
+            ReplaceShapes(shapes);
+        }
+
+        /// <summary>Replaces all shapes and clears undo history.</summary>
+        public void ResetDocument(IEnumerable<GeoShape> shapes)
+        {
+            CancelCurrent();
+            _undo.Clear();
+            ReplaceShapes(shapes);
+        }
+
+        private void ReplaceShapes(IEnumerable<GeoShape> shapes)
+        {
             Shapes.Clear();
-            Shapes.AddRange(shapes);
+            if (shapes != null)
+            {
+                Shapes.AddRange(shapes);
+            }
             _selected = null;
             _seq = Shapes.Count;
             Invalidate();
@@ -222,7 +238,7 @@ namespace UpperComputer.Ui
             foreach (GeoShape s in Shapes)
             {
                 double l, b, r, t;
-                BoundsOf(s, out l, out b, out r, out t);
+                GeometryAdvisor.GetBounds(s, out l, out b, out r, out t);
                 minX = Math.Min(minX, l);
                 minY = Math.Min(minY, b);
                 maxX = Math.Max(maxX, r);
@@ -756,7 +772,7 @@ namespace UpperComputer.Ui
         public void EnsureVisible(GeoShape shape)
         {
             double l, b, r, t;
-            BoundsOf(shape, out l, out b, out r, out t);
+            GeometryAdvisor.GetBounds(shape, out l, out b, out r, out t);
             GeoPoint p1 = Mapper.MachineToPixel(new GeoPoint(l, t));
             GeoPoint p2 = Mapper.MachineToPixel(new GeoPoint(r, b));
             if (p1.X < 8 || p1.Y < 8 || p2.X > Width - 8 || p2.Y > Height - 8)
@@ -1276,14 +1292,25 @@ namespace UpperComputer.Ui
                         break;
                     }
                     case ShapeType.Arc:
-                        DrawArcPolyline(g, pen, (ArcShape)shape);
+                    {
+                        ArcShape a = (ArcShape)shape;
+                        DrawArcPolyline(g, pen, a);
+                        if (selected)
+                        {
+                            double sweep = GeometryAdvisor.SweepOf(a);
+                            DrawHandle(g, Mapper.MachineToPixel(a.Center));
+                            DrawHandle(g, Mapper.MachineToPixel(PointOnArc(a, a.StartAngle)));
+                            DrawHandle(g, Mapper.MachineToPixel(PointOnArc(a, a.StartAngle + sweep)));
+                        }
                         break;
+                    }
                     case ShapeType.Rectangle:
                     {
                         RectangleShape rc = (RectangleShape)shape;
                         GeoPoint a = Mapper.MachineToPixel(new GeoPoint(rc.Left, rc.Top));
                         GeoPoint b = Mapper.MachineToPixel(new GeoPoint(rc.Right, rc.Bottom));
-                        g.DrawRectangle(pen, (float)a.X, (float)a.Y, (float)(b.X - a.X), (float)(b.Y - a.Y));
+                        g.DrawRectangle(pen, (float)Math.Min(a.X, b.X), (float)Math.Min(a.Y, b.Y),
+                            (float)Math.Abs(b.X - a.X), (float)Math.Abs(b.Y - a.Y));
                         if (selected)
                         {
                             foreach (GeoPoint q in rc.Corners())
@@ -1371,7 +1398,8 @@ namespace UpperComputer.Ui
                             Math.Min(_dragStartMm.X, _dragCurMm.X), Math.Max(_dragStartMm.Y, _dragCurMm.Y)));
                         GeoPoint b = Mapper.MachineToPixel(new GeoPoint(
                             Math.Max(_dragStartMm.X, _dragCurMm.X), Math.Min(_dragStartMm.Y, _dragCurMm.Y)));
-                        g.DrawRectangle(pen, (float)a.X, (float)a.Y, (float)(b.X - a.X), (float)(b.Y - a.Y));
+                        g.DrawRectangle(pen, (float)Math.Min(a.X, b.X), (float)Math.Min(a.Y, b.Y),
+                            (float)Math.Abs(b.X - a.X), (float)Math.Abs(b.Y - a.Y));
                         DrawTip(g, string.Format("{0:F2} × {1:F2} mm",
                             Math.Abs(_dragCurMm.X - _dragStartMm.X), Math.Abs(_dragCurMm.Y - _dragStartMm.Y)), b);
                     }
@@ -1529,72 +1557,6 @@ namespace UpperComputer.Ui
             using (Brush b = new SolidBrush(Color.DodgerBlue))
             {
                 g.DrawString(text, f, b, (float)at.X + 8, (float)at.Y - 18);
-            }
-        }
-
-        private void BoundsOf(GeoShape shape, out double left, out double bottom, out double right, out double top)
-        {
-            switch (shape.Type)
-            {
-                case ShapeType.Line:
-                {
-                    LineShape l = (LineShape)shape;
-                    left = Math.Min(l.Start.X, l.End.X);
-                    right = Math.Max(l.Start.X, l.End.X);
-                    bottom = Math.Min(l.Start.Y, l.End.Y);
-                    top = Math.Max(l.Start.Y, l.End.Y);
-                    break;
-                }
-                case ShapeType.Circle:
-                {
-                    CircleShape c = (CircleShape)shape;
-                    left = c.Center.X - c.Radius;
-                    right = c.Center.X + c.Radius;
-                    bottom = c.Center.Y - c.Radius;
-                    top = c.Center.Y + c.Radius;
-                    break;
-                }
-                case ShapeType.Arc:
-                {
-                    ArcShape a = (ArcShape)shape;
-                    left = a.Center.X - a.Radius;
-                    right = a.Center.X + a.Radius;
-                    bottom = a.Center.Y - a.Radius;
-                    top = a.Center.Y + a.Radius;
-                    break;
-                }
-                case ShapeType.Rectangle:
-                {
-                    RectangleShape rc = (RectangleShape)shape;
-                    left = rc.Left;
-                    right = rc.Right;
-                    bottom = rc.Bottom;
-                    top = rc.Top;
-                    break;
-                }
-                default:
-                {
-                    PolylineShape pl = (PolylineShape)shape;
-                    left = double.MaxValue;
-                    right = double.MinValue;
-                    bottom = double.MaxValue;
-                    top = double.MinValue;
-                    foreach (GeoPoint p in pl.Points)
-                    {
-                        left = Math.Min(left, p.X);
-                        right = Math.Max(right, p.X);
-                        bottom = Math.Min(bottom, p.Y);
-                        top = Math.Max(top, p.Y);
-                    }
-                    if (pl.Points.Count == 0)
-                    {
-                        left = 0;
-                        right = 0;
-                        bottom = 0;
-                        top = 0;
-                    }
-                    break;
-                }
             }
         }
     }

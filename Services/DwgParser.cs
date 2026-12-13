@@ -148,7 +148,9 @@ namespace UpperComputer.Services
             int count = 0;
             foreach (BlockRecord br in doc.BlockRecords)
             {
-                if (br != null && br.Layout == null)
+                if (br != null && br.Layout == null
+                    && !string.IsNullOrEmpty(br.Name)
+                    && !br.Name.StartsWith("*", StringComparison.Ordinal))
                 {
                     count++;
                 }
@@ -338,46 +340,6 @@ namespace UpperComputer.Services
                 return;
             }
 
-            // ---- LEADER：引线折点 ----
-            if (e is Leader)
-            {
-                Leader ld = (Leader)e;
-                List<GeoPoint> pts = new List<GeoPoint>();
-                if (ld.Vertices != null)
-                {
-                    foreach (var v in ld.Vertices)
-                    {
-                        pts.Add(P(v));
-                    }
-                }
-                if (pts.Count >= 2)
-                {
-                    EmitPolyline(outShapes, pts, LayerName(e), ResolveColor(e));
-                }
-                return;
-            }
-
-            // ---- 尺寸标注：DWG 用它自己的匿名块（*D1…）存真实图形，直接展开最完整 ----
-            if (e is Dimension)
-            {
-                Dimension dim = (Dimension)e;
-                bool drew = false;
-                if (dim.Block != null && dim.Block.Entities != null)
-                {
-                    foreach (Entity be in dim.Block.Entities)
-                    {
-                        int before = outShapes.Count;
-                        Emit(be, outShapes, 1);
-                        drew |= outShapes.Count > before;
-                    }
-                }
-                if (!drew)
-                {
-                    AddDimensionFallback(outShapes, dim);
-                }
-                return;
-            }
-
             // ---- SOLID / 3DFACE：四边形轮廓 ----
             if (e is Solid || e is Face3D)
             {
@@ -392,15 +354,8 @@ namespace UpperComputer.Services
                 return;
             }
 
-            // ---- 文字：画基线下划线，位置和长度按字高与字符数估算 ----
-            if (e is TextEntity || e is MText || e is AttributeDefinition)
-            {
-                AddTextMark(outShapes, e);
-                return;
-            }
-
-            // ---- 形位公差 / 形：小方框占位，避免整块区域留空 ----
-            if (e is Tolerance || e is Shape)
+            // ---- 形：小方框占位 ----
+            if (e is Shape)
             {
                 AddBoxMarker(outShapes, e);
                 return;
@@ -410,40 +365,6 @@ namespace UpperComputer.Services
             if (e is RasterImage || e is Wipeout)
             {
                 AddUnderlayBox(outShapes, e);
-                return;
-            }
-
-            // ---- 多重引线：按每根引线的折点画线 ----
-            if (e is MultiLeader)
-            {
-                MultiLeader ml = (MultiLeader)e;
-                var ctx = ml.ContextData;
-                if (ctx != null && ctx.LeaderRoots != null)
-                {
-                    foreach (var root in ctx.LeaderRoots)
-                    {
-                        if (root == null || root.Lines == null)
-                        {
-                            continue;
-                        }
-                        foreach (var line in root.Lines)
-                        {
-                            if (line == null || line.Points == null)
-                            {
-                                continue;
-                            }
-                            List<GeoPoint> pts = new List<GeoPoint>();
-                            foreach (var p in line.Points)
-                            {
-                                pts.Add(P(p));
-                            }
-                            if (pts.Count >= 2)
-                            {
-                                EmitPolyline(outShapes, pts, LayerName(e), ResolveColor(e));
-                            }
-                        }
-                    }
-                }
                 return;
             }
 
@@ -620,22 +541,6 @@ namespace UpperComputer.Services
             }
         }
 
-        /// <summary>尺寸标注没有匿名块时的兜底：尺寸线 + 两条界线。</summary>
-        private void AddDimensionFallback(List<GeoShape> outShapes, Dimension dim)
-        {
-            string layer = LayerName(dim);
-            Color color = ResolveColor(dim);
-            GeoPoint def = P(dim.DefinitionPoint);
-            GeoPoint text = P(dim.TextMiddlePoint);
-            if (Dist(def, text) > 1e-6)
-            {
-                outShapes.Add(new LineShape
-                {
-                    Id = NextId("L"), Layer = layer, Color = color, Start = def, End = text
-                });
-            }
-        }
-
         private void AddQuad(List<GeoShape> outShapes, Entity e)
         {
             dynamic d = e;
@@ -688,59 +593,6 @@ namespace UpperComputer.Services
                 Id = NextId("L"), Layer = LayerName(e), Color = ResolveColor(e),
                 Start = new GeoPoint(p0.X - ux, p0.Y - uy),
                 End = new GeoPoint(p0.X + ux, p0.Y + uy)
-            });
-        }
-
-        /// <summary>文字用一条基线表示：CAD 里文字对加工路径没有贡献，但留空会让图看着缺块。</summary>
-        private void AddTextMark(List<GeoShape> outShapes, Entity e)
-        {
-            string content = null;
-            double height = 2.5 * _unit;
-            GeoPoint at;
-            double rot = 0;
-
-            TextEntity t = e as TextEntity;
-            if (t != null)
-            {
-                content = t.Value;
-                height = t.Height * _unit;
-                at = P(t.InsertPoint);
-                rot = t.Rotation * 180.0 / Math.PI;
-            }
-            else
-            {
-                MText m = e as MText;
-                if (m != null)
-                {
-                    content = m.PlainText;
-                    height = m.Height * _unit;
-                    at = P(m.InsertPoint);
-                    rot = m.Rotation * 180.0 / Math.PI;
-                }
-                else
-                {
-                    AttributeDefinition ad = (AttributeDefinition)e;
-                    content = ad.Value;
-                    height = ad.Height * _unit;
-                    at = P(ad.InsertPoint);
-                    rot = ad.Rotation * 180.0 / Math.PI;
-                }
-            }
-
-            if (height <= 0)
-            {
-                height = 2.5 * _unit;
-            }
-            int chars = string.IsNullOrEmpty(content) ? 1 : Math.Min(content.Length, 60);
-            double width = height * 0.62 * chars;
-            double rad = rot * Math.PI / 180.0;
-            double ux = Math.Cos(rad) * width;
-            double uy = Math.Sin(rad) * width;
-            outShapes.Add(new LineShape
-            {
-                Id = NextId("L"), Layer = LayerName(e), Color = ResolveColor(e),
-                Start = new GeoPoint(at.X, at.Y - height * 0.25),
-                End = new GeoPoint(at.X + ux, at.Y + uy - height * 0.25)
             });
         }
 
@@ -820,6 +672,17 @@ namespace UpperComputer.Services
                 return;
             }
 
+            if (ins.Block.BlockEntity != null)
+            {
+                XYZ bp = ins.Block.BlockEntity.BasePoint;
+                double bx = bp.X * _unit;
+                double by = bp.Y * _unit;
+                if (Math.Abs(bx) > 1e-12 || Math.Abs(by) > 1e-12)
+                {
+                    ShapeTransform.Apply(temp, -bx, -by, 1, 1, 0);
+                }
+            }
+
             double sx = Math.Abs(ins.XScale) < 1e-12 ? 1 : ins.XScale;
             double sy = Math.Abs(ins.YScale) < 1e-12 ? sx : ins.YScale;
             // ACadSharp 的 Insert.Rotation 是弧度
@@ -843,16 +706,18 @@ namespace UpperComputer.Services
                     double ly = r * ins.RowSpacing;
                     double ox = lx * cos - ly * sin;
                     double oy = lx * sin + ly * cos;
+                    double tx = (ins.InsertPoint.X + ox) * _unit;
+                    double ty = (ins.InsertPoint.Y + oy) * _unit;
                     List<GeoShape> copy = CloneShapes(temp);
-                    ShapeTransform.Apply(copy, ins.InsertPoint.X + ox, ins.InsertPoint.Y + oy, sx, sy, rot);
+                    ShapeTransform.Apply(copy, tx, ty, sx, sy, rot);
                     // 只有顶层块引用才登记还原信息：内层嵌套的坐标已是外层变换后的复合结果，
                     // 单独逆变换会得到错误的块定义，因此嵌套层一律按散实体写出。
                     BlockRef reference = depth == 0
                         ? new BlockRef
                         {
                             Name = ins.Block.Name,
-                            Tx = ins.InsertPoint.X + ox,
-                            Ty = ins.InsertPoint.Y + oy,
+                            Tx = tx,
+                            Ty = ty,
                             Sx = sx,
                             Sy = sy,
                             Rot = rot,

@@ -71,6 +71,14 @@ namespace UpperComputer.Tests
             results.Add(TestDwgRoundTrip());
             results.Add(TestBlockDxfRestore());
             results.Add(TestBlockDwgRestore());
+            results.Add(TestDocumentLoadClearsUndoAndViewKeepsClean());
+            results.Add(TestInputShortcutsDoNotHijackCanvas());
+            results.Add(TestBlockUnitScaleAndBasePoint());
+            results.Add(TestBlockTransformMirroredArcAndRotatedEllipse());
+            results.Add(TestEnclosingTangentLabel());
+            results.Add(TestArcInputNormalizationAndSplitLayout());
+            results.Add(TestArcExactBoundsAndHandlesAndYFlipFalse());
+            results.Add(TestUserBlockCountExcludesAnonymousBlocks());
 
             return results;
         }
@@ -1195,6 +1203,361 @@ namespace UpperComputer.Tests
             }
         }
 
+        private static SelfTestResult TestDocumentLoadClearsUndoAndViewKeepsClean()
+        {
+            const string name = "Document load clears undo and view ops stay clean";
+            try
+            {
+                using (TestMainForm form = new TestMainForm())
+                {
+                    form.Canvas.AddShapeCommand(MakeLine(0, 0, 20, 0));
+                    bool dirtyAfterEdit = form.Text.EndsWith("*");
+
+                    form.LoadFile(MakeSampleDxf());
+                    bool undoClearedOnLoad = !form.Canvas.CanUndo;
+                    bool cleanAfterLoad = !form.Text.EndsWith("*");
+
+                    bool newClearedShapes = false;
+                    bool undoClearedOnNew = false;
+                    if (cleanAfterLoad)
+                    {
+                        form.ClickMenuItem("新建");
+                        newClearedShapes = form.Canvas.Shapes.Count == 0;
+                        undoClearedOnNew = !form.Canvas.CanUndo;
+                    }
+
+                    form.LoadFile(MakeSampleDxf());
+                    form.ClickToolbarButton("适应");
+                    form.ClickMenuItem("放大");
+                    form.ClickMenuItem("缩小");
+                    form.ClickMenuItem("复位视图");
+                    form.SimulateCanvasClick();
+                    bool cleanAfterViewOps = !form.Text.EndsWith("*");
+
+                    bool hasCadOpenMenu = form.HasMenuItem("打开 CAD 图纸…");
+
+                    bool ok = dirtyAfterEdit && undoClearedOnLoad && cleanAfterLoad
+                        && cleanAfterViewOps && newClearedShapes && undoClearedOnNew && hasCadOpenMenu;
+                    return Make(name, ok, string.Format(
+                        "dirtyEdit={0}, undoLoad={1}, cleanLoad={2}, cleanView={3}, newEmpty={4}, undoNew={5}, cadMenu={6}",
+                        dirtyAfterEdit, undoClearedOnLoad, cleanAfterLoad, cleanAfterViewOps,
+                        newClearedShapes, undoClearedOnNew, hasCadOpenMenu));
+                }
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestInputShortcutsDoNotHijackCanvas()
+        {
+            const string name = "Input box Delete and Ctrl+Z stay in textbox";
+            try
+            {
+                using (TestMainForm form = new TestMainForm())
+                {
+                    form.ShowInTaskbar = false;
+                    form.Opacity = 0;
+                    form.Show();
+                    form.Canvas.AddShapeCommand(MakeLine(0, 0, 50, 0));
+                    form.Canvas.AddShapeCommand(MakeLine(0, 20, 50, 20));
+
+                    System.Windows.Forms.TextBox inputBox = form.FocusInputTextBox();
+                    bool focusedText = inputBox != null && form.ActiveControl == inputBox;
+                    bool delCmdSwallowed = form.SendCmdKey(System.Windows.Forms.Keys.Delete);
+                    bool delKeyHandled = form.SendKeyDown(System.Windows.Forms.Keys.Delete);
+                    bool keptAfterDel = form.Canvas.Shapes.Count == 2;
+                    bool undoCmdSwallowed = form.SendCmdKey(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Z);
+                    bool undoKeyHandled = form.SendKeyDown(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Z);
+                    bool keptAfterUndo = form.Canvas.Shapes.Count == 2;
+
+                    form.Canvas.Focus();
+                    form.SendCmdKey(System.Windows.Forms.Keys.Delete);
+                    bool deletedOnCanvas = form.Canvas.Shapes.Count == 1;
+                    form.SendCmdKey(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Z);
+                    bool undoneOnCanvas = form.Canvas.Shapes.Count == 2;
+
+                    bool ok = focusedText && !delCmdSwallowed && !undoCmdSwallowed
+                        && !delKeyHandled && !undoKeyHandled && keptAfterDel && keptAfterUndo
+                        && deletedOnCanvas && undoneOnCanvas;
+                    return Make(name, ok, string.Format(
+                        "focused={0}, cmdDel={1}, cmdUndo={2}, kdDel={3}, kdUndo={4}, keptDel={5}, keptUndo={6}, delCanvas={7}, undoCanvas={8}",
+                        focusedText, delCmdSwallowed, undoCmdSwallowed, delKeyHandled, undoKeyHandled,
+                        keptAfterDel, keptAfterUndo, deletedOnCanvas, undoneOnCanvas));
+                }
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestBlockUnitScaleAndBasePoint()
+        {
+            const string name = "Block insert unit scaling and base point";
+            try
+            {
+                ACadSharp.CadDocument doc = new ACadSharp.CadDocument();
+                doc.Header.InsUnits = ACadSharp.Types.Units.UnitsType.Inches;
+                ACadSharp.Tables.BlockRecord br = new ACadSharp.Tables.BlockRecord("INCH_B");
+                br.BlockEntity.BasePoint = new XYZ(1, 2, 0);
+                doc.BlockRecords.Add(br);
+                br.Entities.Add(new Line(new XYZ(1, 2, 0), new XYZ(2, 2, 0)));
+
+                Insert ins = new Insert(br);
+                ins.InsertPoint = new XYZ(10, 20, 0);
+                ins.ColumnCount = 2;
+                ins.ColumnSpacing = 5;
+                doc.Entities.Add(ins);
+
+                DwgParser parser = new DwgParser();
+                List<GeoShape> shapes = parser.ParseDocument(doc);
+                List<LineShape> lines = shapes.OfType<LineShape>().ToList();
+                bool ok = lines.Count == 2
+                    && Math.Abs(lines[0].Start.X - 254.0) < 0.01
+                    && Math.Abs(lines[0].Start.Y - 508.0) < 0.01
+                    && Math.Abs(lines[0].End.X - 279.4) < 0.01
+                    && Math.Abs(lines[1].Start.X - 381.0) < 0.01
+                    && Math.Abs(lines[1].End.X - 406.4) < 0.01;
+                string detail = lines.Count == 0
+                    ? "no lines"
+                    : string.Format("L0=({0:F1},{1:F1})->({2:F1},{3:F1}), L1=({4:F1},{5:F1})->({6:F1},{7:F1})",
+                        lines[0].Start.X, lines[0].Start.Y, lines[0].End.X, lines[0].End.Y,
+                        lines.Count > 1 ? lines[1].Start.X : 0, lines.Count > 1 ? lines[1].Start.Y : 0,
+                        lines.Count > 1 ? lines[1].End.X : 0, lines.Count > 1 ? lines[1].End.Y : 0);
+                return Make(name, ok, detail);
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestBlockTransformMirroredArcAndRotatedEllipse()
+        {
+            const string name = "Block transform mirrored arc and rotated ellipse";
+            try
+            {
+                List<GeoShape> yMir = new List<GeoShape>
+                {
+                    new ArcShape { Id = "A1", Center = new GeoPoint(0, 0), Radius = 10, StartAngle = 0, EndAngle = 90 }
+                };
+                ShapeTransform.Apply(yMir, 0, 0, 1, -1, 0);
+                ArcShape aY = (ArcShape)yMir[0];
+                bool yOk = Math.Abs(aY.StartAngle - 270) < 0.01 && Math.Abs(aY.EndAngle - 360) < 0.01;
+
+                List<GeoShape> xyNeg = new List<GeoShape>
+                {
+                    new ArcShape { Id = "A2", Center = new GeoPoint(0, 0), Radius = 10, StartAngle = 0, EndAngle = 90 }
+                };
+                ShapeTransform.Apply(xyNeg, 0, 0, -1, -1, 0);
+                ArcShape aXY = (ArcShape)xyNeg[0];
+                bool xyOk = Math.Abs(aXY.StartAngle - 180) < 0.01 && Math.Abs(aXY.EndAngle - 270) < 0.01;
+
+                List<GeoShape> xMir = new List<GeoShape>
+                {
+                    new ArcShape { Id = "A3", Center = new GeoPoint(0, 0), Radius = 10, StartAngle = 0, EndAngle = 90 }
+                };
+                ShapeTransform.Apply(xMir, 0, 0, -1, 1, 0);
+                ArcShape aX = (ArcShape)xMir[0];
+                bool xOk = Math.Abs(aX.StartAngle - 90) < 0.01 && Math.Abs(aX.EndAngle - 180) < 0.01;
+
+                List<GeoShape> ell = new List<GeoShape>
+                {
+                    new CircleShape { Id = "C1", Center = new GeoPoint(0, 0), Radius = 10 }
+                };
+                ShapeTransform.Apply(ell, 0, 0, 2, 1, 90);
+                double l, b, r, t;
+                DxfWriter.Bounds(ell, out l, out b, out r, out t);
+                bool ellOk = Math.Abs(r - 10) < 0.1 && Math.Abs(t - 20) < 0.1;
+
+                bool ok = yOk && xyOk && xOk && ellOk;
+                return Make(name, ok, string.Format(
+                    "yMir={0:F0}..{1:F0}, xyNeg={2:F0}..{3:F0}, xMir={4:F0}..{5:F0}, ell=({6:F1},{7:F1})",
+                    aY.StartAngle, aY.EndAngle, aXY.StartAngle, aXY.EndAngle, aX.StartAngle, aX.EndAngle, r, t));
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestEnclosingTangentLabel()
+        {
+            const string name = "Enclosing circle tangent label";
+            try
+            {
+                List<GeoShape> shapes = new List<GeoShape>
+                {
+                    new CircleShape { Id = "C1", Layer = "0", Center = new GeoPoint(0, 0), Radius = 10 }
+                };
+                double snapped;
+                string notice;
+                bool hit = GeometryAdvisor.TryTangent(new GeoPoint(5, 0), 14.9, shapes, 1.0, out snapped, out notice);
+                bool ok = hit && Math.Abs(snapped - 15.0) < 1e-6 && notice != null && notice.Contains("内切");
+                return Make(name, ok, string.Format("hit={0}, R={1:F2}, notice={2}", hit, snapped, notice));
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestArcInputNormalizationAndSplitLayout()
+        {
+            const string name = "Arc input sweep normalization and narrow split layout";
+            try
+            {
+                GeoShape s1, s2;
+                string err;
+                bool b1 = CoordinateInputPanel.TryBuild(3, new double[] { 0, 0, 20, 0, 720 }, out s1, out err);
+                bool b2 = CoordinateInputPanel.TryBuild(3, new double[] { 0, 0, 20, 0, 450 }, out s2, out err);
+                double sw1 = b1 ? ((ArcShape)s1).EndAngle - ((ArcShape)s1).StartAngle : -1;
+                double sw2 = b2 ? ((ArcShape)s2).EndAngle - ((ArcShape)s2).StartAngle : -1;
+                bool sweepOk = b1 && b2 && Math.Abs(sw1 - 360) < 1e-6 && Math.Abs(sw2 - 90) < 1e-6;
+
+                bool layoutOk = false;
+                int maxBoxRight = 0, addLeft = 0;
+                using (CoordinateInputPanel panel = new CoordinateInputPanel())
+                {
+                    panel.Width = 700;
+                    System.Windows.Forms.ComboBox cb = panel.Controls.OfType<System.Windows.Forms.ComboBox>().First();
+                    System.Windows.Forms.Button swBtn = panel.Controls.OfType<System.Windows.Forms.Button>()
+                        .First(btn => btn.Text == "分项");
+                    System.Windows.Forms.Button addBtn = panel.Controls.OfType<System.Windows.Forms.Button>()
+                        .First(btn => btn.Text == "添加");
+                    swBtn.PerformClick();
+                    cb.SelectedIndex = 3;
+                    addLeft = addBtn.Left;
+                    maxBoxRight = panel.Controls.OfType<System.Windows.Forms.TextBox>()
+                        .Where(tb => tb.Visible).Max(tb => tb.Right);
+                    layoutOk = maxBoxRight <= addLeft - 4;
+                }
+
+                bool ok = sweepOk && layoutOk;
+                return Make(name, ok, string.Format("sw720={0:F1}, sw450={1:F1}, maxBoxRight={2}, addLeft={3}",
+                    sw1, sw2, maxBoxRight, addLeft));
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestArcExactBoundsAndHandlesAndYFlipFalse()
+        {
+            const string name = "Arc exact bounds, selection handles, and YFlip=false rectangle";
+            try
+            {
+                ArcShape shallow = new ArcShape
+                {
+                    Id = "A1", Layer = "0", Color = System.Drawing.Color.Black,
+                    Center = new GeoPoint(0, 0), Radius = 100, StartAngle = 85, EndAngle = 95
+                };
+                double l, b, r, t;
+                DxfWriter.Bounds(new List<GeoShape> { shallow }, out l, out b, out r, out t);
+                bool boundsOk = l > -9.0 && r < 9.0 && b > 99.0 && t <= 100.01;
+
+                int handleBluePx = 0;
+                using (TestCanvas c = new TestCanvas())
+                {
+                    c.Width = 300;
+                    c.Height = 300;
+                    c.Mapper = new CoordinateMapper(new MapConfig { OriginX = 150, OriginY = 150, Scale = 2, YFlip = true });
+                    ArcShape arc = new ArcShape
+                    {
+                        Id = "A2", Layer = "0", Color = System.Drawing.Color.Black,
+                        Center = new GeoPoint(0, 0), Radius = 40, StartAngle = 0, EndAngle = 90
+                    };
+                    c.SetShapes(new GeoShape[] { arc });
+                    c.Tool = ToolMode.Select;
+                    GeoPoint hitPx = c.Mapper.MachineToPixel(new GeoPoint(40, 0));
+                    c.PressLeft((int)Math.Round(hitPx.X), (int)Math.Round(hitPx.Y));
+                    c.ReleaseLeft((int)Math.Round(hitPx.X), (int)Math.Round(hitPx.Y));
+                    using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(300, 300))
+                    {
+                        c.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 300, 300));
+                        for (int y = 0; y < 300; y++)
+                        {
+                            for (int x = 0; x < 300; x++)
+                            {
+                                System.Drawing.Color p = bmp.GetPixel(x, y);
+                                if (p.B > 200 && p.R < 80 && p.G > 100)
+                                {
+                                    handleBluePx++;
+                                }
+                            }
+                        }
+                    }
+                }
+                bool handlesOk = handleBluePx >= 20;
+
+                int rectDarkPx = 0;
+                using (TestCanvas c = new TestCanvas())
+                {
+                    c.Width = 300;
+                    c.Height = 300;
+                    c.ShowGrid = false;
+                    c.ShowAxes = false;
+                    c.Mapper = new CoordinateMapper(new MapConfig { OriginX = 50, OriginY = 50, Scale = 2, YFlip = false });
+                    c.SetShapes(new GeoShape[]
+                    {
+                        new RectangleShape
+                        {
+                            Id = "R1", Layer = "0", Color = System.Drawing.Color.Black,
+                            Corner1 = new GeoPoint(10, 10), Corner2 = new GeoPoint(60, 40)
+                        }
+                    });
+                    using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(300, 300))
+                    {
+                        c.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, 300, 300));
+                        for (int y = 0; y < 300; y++)
+                        {
+                            for (int x = 0; x < 300; x++)
+                            {
+                                System.Drawing.Color p = bmp.GetPixel(x, y);
+                                if (p.R < 50 && p.G < 50 && p.B < 50)
+                                {
+                                    rectDarkPx++;
+                                }
+                            }
+                        }
+                    }
+                }
+                bool yFlipRectOk = rectDarkPx > 100;
+
+                bool ok = boundsOk && handlesOk && yFlipRectOk;
+                return Make(name, ok, string.Format(
+                    "bounds=({0:F2}..{1:F2},{2:F2}..{3:F2}), handlesBlue={4}, yFlipFalseRectPx={5}",
+                    l, r, b, t, handleBluePx, rectDarkPx));
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
+        private static SelfTestResult TestUserBlockCountExcludesAnonymousBlocks()
+        {
+            const string name = "Block count excludes anonymous blocks";
+            try
+            {
+                ACadSharp.CadDocument doc = new ACadSharp.CadDocument();
+                doc.BlockRecords.Add(new ACadSharp.Tables.BlockRecord("USER_BLK"));
+                doc.BlockRecords.Add(new ACadSharp.Tables.BlockRecord("*D1"));
+                doc.BlockRecords.Add(new ACadSharp.Tables.BlockRecord("*U2"));
+                DwgParser parser = new DwgParser();
+                parser.ParseDocument(doc);
+                bool ok = parser.BlockCount == 1;
+                return Make(name, ok, "BlockCount=" + parser.BlockCount);
+            }
+            catch (Exception ex)
+            {
+                return Make(name, false, ex.Message);
+            }
+        }
+
         private static SelfTestResult Make(string name, bool pass, string detail)
         {
             return new SelfTestResult { Name = name, Pass = pass, Detail = detail };
@@ -1283,6 +1646,98 @@ namespace UpperComputer.Tests
         public void PressMove(int x, int y)
         {
             OnMouseMove(new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.None, 0, x, y, 0));
+        }
+    }
+
+    internal class TestMainForm : UpperComputer.Ui.MainForm
+    {
+        public void ClickToolbarButton(string text)
+        {
+            foreach (System.Windows.Forms.ToolStrip ts in Controls.OfType<System.Windows.Forms.ToolStrip>())
+            {
+                if (ts is System.Windows.Forms.MenuStrip || ts is System.Windows.Forms.StatusStrip)
+                {
+                    continue;
+                }
+                foreach (System.Windows.Forms.ToolStripItem item in ts.Items)
+                {
+                    if (item.Text == text)
+                    {
+                        item.PerformClick();
+                        return;
+                    }
+                }
+            }
+        }
+
+        public void ClickMenuItem(string text)
+        {
+            System.Windows.Forms.ToolStripMenuItem item = FindMenuItem(text);
+            if (item != null)
+            {
+                item.PerformClick();
+            }
+        }
+
+        public bool HasMenuItem(string text)
+        {
+            return FindMenuItem(text) != null;
+        }
+
+        private System.Windows.Forms.ToolStripMenuItem FindMenuItem(string text)
+        {
+            if (MainMenuStrip == null)
+            {
+                return null;
+            }
+            foreach (System.Windows.Forms.ToolStripMenuItem top in MainMenuStrip.Items.OfType<System.Windows.Forms.ToolStripMenuItem>())
+            {
+                foreach (System.Windows.Forms.ToolStripMenuItem sub in top.DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>())
+                {
+                    if (sub.Text == text)
+                    {
+                        return sub;
+                    }
+                }
+            }
+            return null;
+        }
+
+        public void SimulateCanvasClick()
+        {
+            System.Reflection.MethodInfo m = typeof(System.Windows.Forms.Control).GetMethod(
+                "OnMouseClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            m.Invoke(Canvas, new object[]
+            {
+                new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Left, 1, 10, 10, 0)
+            });
+        }
+
+        public System.Windows.Forms.TextBox FocusInputTextBox()
+        {
+            CoordinateInputPanel panel = Controls.OfType<CoordinateInputPanel>().FirstOrDefault();
+            if (panel == null)
+            {
+                return null;
+            }
+            panel.FocusFirstBox();
+            return panel.Controls.OfType<System.Windows.Forms.TextBox>().FirstOrDefault(t => t.Visible);
+        }
+
+        public bool SendCmdKey(System.Windows.Forms.Keys keyData)
+        {
+            System.Windows.Forms.Message msg = new System.Windows.Forms.Message();
+            msg.HWnd = ActiveControl != null ? ActiveControl.Handle : Handle;
+            msg.Msg = 0x0100; // WM_KEYDOWN
+            msg.WParam = (IntPtr)(keyData & System.Windows.Forms.Keys.KeyCode);
+            return ProcessCmdKey(ref msg, keyData);
+        }
+
+        public bool SendKeyDown(System.Windows.Forms.Keys keyData)
+        {
+            System.Windows.Forms.KeyEventArgs e = new System.Windows.Forms.KeyEventArgs(keyData);
+            OnKeyDown(e);
+            return e.Handled;
         }
     }
 }

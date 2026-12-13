@@ -102,9 +102,8 @@ namespace UpperComputer
                         System.Threading.Thread.Sleep(200);
                         Application.DoEvents();
                     }
-                    int dpi = form.DeviceDpi <= 0 ? 96 : form.DeviceDpi;
-                    int w = Math.Max(form.ClientSize.Width * dpi / 96, 400);
-                    int h = Math.Max(form.ClientSize.Height * dpi / 96, 300);
+                    int w = Math.Max(form.Width, 400);
+                    int h = Math.Max(form.Height, 300);
                     using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(w, h))
                     {
                         form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, w, h));
@@ -187,7 +186,7 @@ namespace UpperComputer
                     else poly++;
                     sb.AppendLine(string.Format("  {0,-9} 图层 {1,-4} {2}", s.Type, s.Layer, Describe(s)));
                     double l, b, r, t;
-                    BoundsOf(s, out l, out b, out r, out t);
+                    GeometryAdvisor.GetBounds(s, out l, out b, out r, out t);
                     minX = Math.Min(minX, l); minY = Math.Min(minY, b);
                     maxX = Math.Max(maxX, r); maxY = Math.Max(maxY, t);
                 }
@@ -302,37 +301,6 @@ namespace UpperComputer
                 {
                     PolylineShape p = (PolylineShape)s;
                     return string.Format("{0} 个顶点", p.Points.Count);
-                }
-            }
-        }
-
-        private static void BoundsOf(GeoShape s, out double l, out double b, out double r, out double t)
-        {
-            if (s.Type == ShapeType.Line)
-            {
-                LineShape ln = (LineShape)s;
-                l = Math.Min(ln.Start.X, ln.End.X); r = Math.Max(ln.Start.X, ln.End.X);
-                b = Math.Min(ln.Start.Y, ln.End.Y); t = Math.Max(ln.Start.Y, ln.End.Y);
-            }
-            else if (s.Type == ShapeType.Circle || s.Type == ShapeType.Arc)
-            {
-                GeoPoint c = s.Type == ShapeType.Circle ? ((CircleShape)s).Center : ((ArcShape)s).Center;
-                double rad = s.Type == ShapeType.Circle ? ((CircleShape)s).Radius : ((ArcShape)s).Radius;
-                l = c.X - rad; r = c.X + rad; b = c.Y - rad; t = c.Y + rad;
-            }
-            else if (s.Type == ShapeType.Rectangle)
-            {
-                RectangleShape rc = (RectangleShape)s;
-                l = rc.Left; r = rc.Right; b = rc.Bottom; t = rc.Top;
-            }
-            else
-            {
-                PolylineShape p = (PolylineShape)s;
-                l = double.MaxValue; r = double.MinValue; b = double.MaxValue; t = double.MinValue;
-                foreach (GeoPoint q in p.Points)
-                {
-                    l = Math.Min(l, q.X); r = Math.Max(r, q.X);
-                    b = Math.Min(b, q.Y); t = Math.Max(t, q.Y);
                 }
             }
         }
