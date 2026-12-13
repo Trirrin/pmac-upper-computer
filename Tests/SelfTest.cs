@@ -567,7 +567,10 @@ namespace UpperComputer.Tests
                 int arcs = shapes.Count(s => s.Type == ShapeType.Arc);
                 int polys = shapes.Count(s => s.Type == ShapeType.Polyline);
                 CircleShape c = shapes.OfType<CircleShape>().FirstOrDefault(x => Math.Abs(x.Radius - 20) < 0.01);
-                ArcShape a90 = shapes.OfType<ArcShape>().FirstOrDefault(x => Math.Abs((x.EndAngle - x.StartAngle) - 90) < 0.5);
+                ArcShape a90 = shapes.OfType<ArcShape>().FirstOrDefault(x =>
+                    Math.Abs((x.EndAngle - x.StartAngle) - 90) < 0.5
+                    && Math.Abs(x.Center.X - 60) < 0.01
+                    && Math.Abs(x.Center.Y - 40) < 0.01);
                 bool ok = lines >= 1 && circles >= 1 && arcs >= 1 && polys >= 1 && c != null && a90 != null;
                 return Make("DXF 实体识别", ok,
                     string.Format("直线 {0}、圆 {1}、圆弧 {2}、折线 {3}；圆半径 {4:F2}，90° 弧 {5}",
@@ -675,7 +678,7 @@ namespace UpperComputer.Tests
                 {
                     "0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC",
                     "0", "SECTION", "2", "ENTITIES",
-                    "0", "SPLINE", "8", "S", "70", "3", "71", "0",
+                    "0", "SPLINE", "8", "S", "70", "0", "71", "3",
                     "40", "0.0", "40", "0.0", "40", "0.0", "40", "0.0",
                     "40", "1.0", "40", "1.0", "40", "1.0", "40", "1.0",
                     "10", "0.0", "20", "0.0", "10", "30.0", "20", "60.0",
@@ -972,31 +975,38 @@ namespace UpperComputer.Tests
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("0").AppendLine("SECTION").AppendLine("2").AppendLine("HEADER");
+            sb.AppendLine("9").AppendLine("$ACADVER").AppendLine("1").AppendLine("AC1015");
             sb.AppendLine("9").AppendLine("$INSUNITS").AppendLine("70").AppendLine("4");
             sb.AppendLine("0").AppendLine("ENDSEC");
             sb.AppendLine("0").AppendLine("SECTION").AppendLine("2").AppendLine("ENTITIES");
 
-            sb.AppendLine("0").AppendLine("LINE").AppendLine("8").AppendLine("轮廓");
+            sb.AppendLine("0").AppendLine("LINE").AppendLine("100").AppendLine("AcDbEntity").AppendLine("8").AppendLine("轮廓");
+            sb.AppendLine("100").AppendLine("AcDbLine");
             sb.AppendLine("10").AppendLine("0.0").AppendLine("20").AppendLine("0.0");
             sb.AppendLine("11").AppendLine("120.0").AppendLine("21").AppendLine("80.0");
 
-            sb.AppendLine("0").AppendLine("CIRCLE").AppendLine("8").AppendLine("轮廓");
+            sb.AppendLine("0").AppendLine("CIRCLE").AppendLine("100").AppendLine("AcDbEntity").AppendLine("8").AppendLine("轮廓");
+            sb.AppendLine("100").AppendLine("AcDbCircle");
             sb.AppendLine("10").AppendLine("60.0").AppendLine("20").AppendLine("40.0");
             sb.AppendLine("40").AppendLine("20.0");
 
-            sb.AppendLine("0").AppendLine("ARC").AppendLine("8").AppendLine("轮廓");
+            sb.AppendLine("0").AppendLine("ARC").AppendLine("100").AppendLine("AcDbEntity").AppendLine("8").AppendLine("轮廓");
+            sb.AppendLine("100").AppendLine("AcDbCircle");
             sb.AppendLine("10").AppendLine("60.0").AppendLine("20").AppendLine("40.0");
             sb.AppendLine("40").AppendLine("32.0");
+            sb.AppendLine("100").AppendLine("AcDbArc");
             sb.AppendLine("50").AppendLine("0.0").AppendLine("51").AppendLine("90.0");
 
-            sb.AppendLine("0").AppendLine("LWPOLYLINE").AppendLine("8").AppendLine("边框");
+            sb.AppendLine("0").AppendLine("LWPOLYLINE").AppendLine("100").AppendLine("AcDbEntity").AppendLine("8").AppendLine("边框");
+            sb.AppendLine("100").AppendLine("AcDbPolyline");
             sb.AppendLine("90").AppendLine("4").AppendLine("70").AppendLine("1");
             sb.AppendLine("10").AppendLine("0.0").AppendLine("20").AppendLine("0.0");
             sb.AppendLine("10").AppendLine("120.0").AppendLine("20").AppendLine("0.0");
             sb.AppendLine("10").AppendLine("120.0").AppendLine("20").AppendLine("80.0");
             sb.AppendLine("10").AppendLine("0.0").AppendLine("20").AppendLine("80.0");
 
-            sb.AppendLine("0").AppendLine("LWPOLYLINE").AppendLine("8").AppendLine("槽");
+            sb.AppendLine("0").AppendLine("LWPOLYLINE").AppendLine("100").AppendLine("AcDbEntity").AppendLine("8").AppendLine("槽");
+            sb.AppendLine("100").AppendLine("AcDbPolyline");
             sb.AppendLine("90").AppendLine("2").AppendLine("70").AppendLine("0");
             sb.AppendLine("10").AppendLine("20.0").AppendLine("20").AppendLine("60.0");
             sb.AppendLine("42").AppendLine("0.4142");

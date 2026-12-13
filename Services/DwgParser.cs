@@ -120,7 +120,7 @@ namespace UpperComputer.Services
                     _layerColors[layer.Name] = layer.Color;
                 }
             }
-            BlockCount = doc.BlockRecords == null ? 0 : doc.BlockRecords.Count;
+            BlockCount = CountUserBlocks(doc);
 
             List<GeoShape> shapes = new List<GeoShape>();
             foreach (Entity e in doc.Entities)
@@ -128,6 +128,23 @@ namespace UpperComputer.Services
                 Emit(e, shapes, 0);
             }
             return shapes;
+        }
+
+        private static int CountUserBlocks(CadDocument doc)
+        {
+            if (doc.BlockRecords == null)
+            {
+                return 0;
+            }
+            int count = 0;
+            foreach (BlockRecord br in doc.BlockRecords)
+            {
+                if (br != null && br.Layout == null)
+                {
+                    count++;
+                }
+            }
+            return count;
         }
 
         private void ResetState()

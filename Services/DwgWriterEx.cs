@@ -6,6 +6,7 @@ using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.IO;
 using ACadSharp.Tables;
+using ACadSharp.Types.Units;
 using CSMath;
 
 namespace UpperComputer.Services
@@ -19,7 +20,21 @@ namespace UpperComputer.Services
     {
         public static void Save(string path, List<GeoShape> shapes)
         {
-            CadDocument doc = new CadDocument(ACadVersion.AC1032);
+            CadDocument doc = BuildDocument(shapes, ACadVersion.AC1032);
+            DwgWriter.Write(path, doc, new DwgWriterConfiguration(), null);
+        }
+
+        internal static CadDocument BuildDocument(List<GeoShape> shapes, ACadVersion version)
+        {
+            CadDocument doc = new CadDocument(version);
+            doc.Header.InsUnits = UnitsType.Millimeters;
+
+            double l, b, r, t;
+            if (DxfWriter.Bounds(shapes, out l, out b, out r, out t))
+            {
+                doc.Header.ModelSpaceExtMin = new XYZ(l, b, 0);
+                doc.Header.ModelSpaceExtMax = new XYZ(r, t, 0);
+            }
 
             // 先重建块：完整的块实例写成 BLOCK 定义 + INSERT，其余图元散写
             List<BlockBuilder.Instance> instances = BlockBuilder.Collect(shapes);
@@ -40,6 +55,7 @@ namespace UpperComputer.Services
                         Entity be = ToEntity(def);
                         if (be != null)
                         {
+                            be.Layer = EnsureLayer(doc, def.Layer);
                             be.Color = new ACadSharp.Color((short)ToAci(def.Color));
                             record.Entities.Add(be);
                         }
@@ -48,6 +64,7 @@ namespace UpperComputer.Services
                 }
 
                 Insert ins = new Insert(record);
+                ins.Layer = EnsureLayer(doc, "0");
                 ins.InsertPoint = new XYZ(inst.Ref.Tx, inst.Ref.Ty, 0);
                 ins.Rotation = inst.Ref.Rot * Math.PI / 180.0; // ACadSharp 的角度是弧度
                 ins.XScale = inst.Ref.Sx;
@@ -65,11 +82,24 @@ namespace UpperComputer.Services
                 Entity e = ToEntity(s);
                 if (e != null)
                 {
+                    e.Layer = EnsureLayer(doc, s.Layer);
                     e.Color = new ACadSharp.Color((short)ToAci(s.Color));
                     doc.Entities.Add(e);
                 }
             }
-            DwgWriter.Write(path, doc, new DwgWriterConfiguration(), null);
+            return doc;
+        }
+
+        private static Layer EnsureLayer(CadDocument doc, string layerName)
+        {
+            string name = string.IsNullOrEmpty(layerName) ? "0" : layerName;
+            Layer layer;
+            if (!doc.Layers.TryGetValue(name, out layer))
+            {
+                layer = new Layer(name);
+                doc.Layers.Add(layer);
+            }
+            return layer;
         }
 
         /// <summary>可还原的块实例数，供命令行与自检统计。</summary>
