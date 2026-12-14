@@ -91,8 +91,11 @@
     <Compile Include="Models\RectangleShape.cs" />
     <Compile Include="Models\MapConfig.cs" />
     <Compile Include="Models\MachineStatus.cs" />
+    <Compile Include="Models\StageBounds.cs" />
     <Compile Include="Services\IPmacService.cs" />
     <Compile Include="Services\PmacPcommService.cs" />
+    <Compile Include="Services\PmacStageTelemetry.cs" />
+    <Compile Include="Services\JogController.cs" />
     <Compile Include="Services\ICadParser.cs" />
     <Compile Include="Services\CadFileParser.cs" />
     <Compile Include="Services\IMapper.cs" />
@@ -106,6 +109,12 @@
     <Compile Include="Services\ShapeFile.cs" />
     <Compile Include="Services\GeometryAdvisor.cs" />
     <Compile Include="Ui\CanvasPanel.cs" />
+    <Compile Include="Ui\StageMapControl.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Ui\JogDebugForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Ui\MainForm.cs">
       <SubType>Form</SubType>
     </Compile>

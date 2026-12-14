@@ -11,6 +11,7 @@ namespace UpperComputer.Ui
     public partial class MainForm : Form
     {
         private readonly IPmacService _service;
+        private JogDebugForm _jogDebugForm;
         private string _projectPath;
         private string _toolHint = "就绪";
         private bool _dirty;
@@ -18,10 +19,15 @@ namespace UpperComputer.Ui
         private const string BaseTitle = "上位机数控工艺软件";
 
         public MainForm()
+            : this(new PmacPcommService())
+        {
+        }
+
+        internal MainForm(IPmacService service)
         {
             InitializeComponent();
 
-            _service = new PmacPcommService();
+            _service = service ?? new PmacPcommService();
             canvasPanel1.Mapper = new CoordinateMapper(new MapConfig());
             canvasPanel1.SelectionChanged += CanvasSelectionChanged;
             canvasPanel1.ShapesChanged += CanvasShapesChanged;
@@ -455,15 +461,49 @@ namespace UpperComputer.Ui
             btnDisconnect.Enabled = ok;
             SetMotionMenuEnabled(ok);
             UpdateUi(_service.GetStatus());
+            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm.OnConnectionChanged();
+            }
         }
 
         private void btnDisconnect_Click(object sender, EventArgs e)
         {
+            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm.StopMotionBeforeDisconnect();
+            }
             _service.Disconnect();
             btnConnect.Enabled = true;
             btnDisconnect.Enabled = false;
             SetMotionMenuEnabled(false);
             UpdateUi(_service.GetStatus());
+            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm.OnConnectionChanged();
+            }
+        }
+
+        private void jogDebugToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (_jogDebugForm == null || _jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm = new JogDebugForm(_service);
+                _jogDebugForm.FormClosed += delegate { _jogDebugForm = null; };
+                _jogDebugForm.Show(this);
+                return;
+            }
+
+            if (_jogDebugForm.WindowState == FormWindowState.Minimized)
+            {
+                _jogDebugForm.WindowState = FormWindowState.Normal;
+            }
+            _jogDebugForm.Activate();
+        }
+
+        internal JogDebugForm ActiveJogDebugForm
+        {
+            get { return _jogDebugForm; }
         }
 
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
@@ -629,6 +669,11 @@ namespace UpperComputer.Ui
                 }
             }
             timer1.Stop();
+            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm.StopMotionBeforeDisconnect();
+                _jogDebugForm.Close();
+            }
             _service.Disconnect();
             base.OnFormClosing(e);
         }

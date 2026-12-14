@@ -45,6 +45,9 @@ namespace UpperComputer.Ui
         private ToolStripMenuItem jogMinusToolStripMenuItem;
         private ToolStripMenuItem stopToolStripMenuItem;
 
+        private ToolStripMenuItem debugToolStripMenuItem;
+        private ToolStripMenuItem jogDebugToolStripMenuItem;
+
         private ToolStrip toolStrip1;
         private ToolStripButton btnSelect;
         private ToolStripButton btnLine;
@@ -130,6 +133,8 @@ namespace UpperComputer.Ui
             this.jogPlusToolStripMenuItem = new ToolStripMenuItem();
             this.jogMinusToolStripMenuItem = new ToolStripMenuItem();
             this.stopToolStripMenuItem = new ToolStripMenuItem();
+            this.debugToolStripMenuItem = new ToolStripMenuItem();
+            this.jogDebugToolStripMenuItem = new ToolStripMenuItem();
             this.toolStrip1 = new ToolStrip();
             this.btnSelect = new ToolStripButton();
             this.btnLine = new ToolStripButton();
@@ -171,7 +176,8 @@ namespace UpperComputer.Ui
                 this.fileToolStripMenuItem,
                 this.editToolStripMenuItem,
                 this.viewToolStripMenuItem,
-                this.motionToolStripMenuItem
+                this.motionToolStripMenuItem,
+                this.debugToolStripMenuItem
             });
             this.menuStrip1.Location = new Point(0, 0);
             this.menuStrip1.Size = new Size(1180, 25);
@@ -303,6 +309,15 @@ namespace UpperComputer.Ui
             this.jogPlusToolStripMenuItem.Text = "点动 +";
             this.jogMinusToolStripMenuItem.Text = "点动 -";
             this.stopToolStripMenuItem.Text = "停止";
+
+            // 调试
+            this.debugToolStripMenuItem.Text = "调试";
+            this.debugToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                this.jogDebugToolStripMenuItem
+            });
+            this.jogDebugToolStripMenuItem.Text = "手动点动调试…";
+            this.jogDebugToolStripMenuItem.Click += new System.EventHandler(this.jogDebugToolStripMenuItem_Click);
 
             // 工具条
             this.toolStrip1.Dock = DockStyle.Left;

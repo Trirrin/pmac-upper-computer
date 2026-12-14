@@ -3,12 +3,21 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
+using UpperComputer.Services;
 using UpperComputer.Ui;
 
 namespace UpperComputer.Tests.Helpers
 {
     internal sealed class TestMainForm : MainForm
     {
+        public TestMainForm()
+        {
+        }
+
+        public TestMainForm(IPmacService service)
+            : base(service)
+        {
+        }
         public void ClickToolbarButton(string text)
         {
             ToolStripItem item = FindToolbarButton(text);
