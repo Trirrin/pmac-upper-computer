@@ -15,6 +15,7 @@ namespace UpperComputer.Ui
         private bool _goZeroActive;
         private double? _savedGoZeroSpeedX;
         private double? _savedGoZeroSpeedY;
+        private PathPlanningForm _pathPlanningForm;
         private string _projectPath;
         private string _toolHint = "就绪";
         private bool _dirty;
@@ -472,6 +473,10 @@ namespace UpperComputer.Ui
             {
                 _jogDebugForm.OnConnectionChanged();
             }
+            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
+            {
+                _pathPlanningForm.OnConnectionChanged();
+            }
         }
 
         private void btnDisconnect_Click(object sender, EventArgs e)
@@ -488,6 +493,10 @@ namespace UpperComputer.Ui
             if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
             {
                 _jogDebugForm.OnConnectionChanged();
+            }
+            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
+            {
+                _pathPlanningForm.OnConnectionChanged();
             }
         }
 
@@ -620,9 +629,34 @@ namespace UpperComputer.Ui
             SetAlarm("已停止运动");
         }
 
+        private void pathPlanningToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (_pathPlanningForm == null || _pathPlanningForm.IsDisposed)
+            {
+                _pathPlanningForm = new PathPlanningForm(
+                    delegate { return canvasPanel1.Shapes; },
+                    _service,
+                    canvasPanel1);
+                _pathPlanningForm.FormClosed += delegate { _pathPlanningForm = null; };
+                _pathPlanningForm.Show(this);
+                return;
+            }
+
+            if (_pathPlanningForm.WindowState == FormWindowState.Minimized)
+            {
+                _pathPlanningForm.WindowState = FormWindowState.Normal;
+            }
+            _pathPlanningForm.Activate();
+        }
+
         internal JogDebugForm ActiveJogDebugForm
         {
             get { return _jogDebugForm; }
+        }
+
+        internal PathPlanningForm ActivePathPlanningForm
+        {
+            get { return _pathPlanningForm; }
         }
 
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
@@ -795,6 +829,10 @@ namespace UpperComputer.Ui
             {
                 _jogDebugForm.StopMotionBeforeDisconnect();
                 _jogDebugForm.Close();
+            }
+            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
+            {
+                _pathPlanningForm.Close();
             }
             _service.Disconnect();
             base.OnFormClosing(e);
