@@ -38,7 +38,8 @@ namespace UpperComputer.Ui
             new string[] { "X", "Y", "宽", "高" },
             new string[] { "圆心X", "圆心Y", "半径" },
             new string[] { "圆心X", "圆心Y", "半径", "起角", "终角" },
-            new string[] { }
+            new string[] { },
+            new string[] { "中心X", "中心Y", "外半径", "内半径", "角数" }
         };
 
         private static readonly string[][] Defaults =
@@ -47,7 +48,8 @@ namespace UpperComputer.Ui
             new string[] { "0", "0", "60", "40" },
             new string[] { "0", "0", "20" },
             new string[] { "0", "0", "20", "0", "90" },
-            new string[] { "0", "0", "60", "0", "60", "40", "0", "40" }
+            new string[] { "0", "0", "60", "0", "60", "40", "0", "40" },
+            new string[] { "0", "0", "25", "10", "5" }
         };
 
         public CoordinateInputPanel()
@@ -61,7 +63,7 @@ namespace UpperComputer.Ui
             _typeBox.DropDownStyle = ComboBoxStyle.DropDownList;
             _typeBox.Location = new Point(8, RowTop - 1);
             _typeBox.Width = 86;
-            _typeBox.Items.AddRange(new object[] { "直线", "矩形", "圆", "圆弧", "折线" });
+            _typeBox.Items.AddRange(new object[] { "直线", "矩形", "圆", "圆弧", "折线", "星形" });
             _typeBox.SelectedIndex = 0;
             _typeBox.SelectedIndexChanged += delegate { ApplyType(); };
             Controls.Add(_typeBox);
@@ -275,6 +277,11 @@ namespace UpperComputer.Ui
         {
             values = null;
             error = null;
+            if (typeIndex < 0 || typeIndex >= Specs.Length)
+            {
+                error = "不支持的图元类型";
+                return false;
+            }
             int expect = typeIndex == 4 ? -1 : Specs[typeIndex].Length;
             string s = (text ?? string.Empty).Trim();
             if (s.Length == 0)
@@ -341,6 +348,11 @@ namespace UpperComputer.Ui
             error = null;
             Color color = Color.FromArgb(30, 30, 30);
 
+            if (typeIndex < 0 || typeIndex >= Specs.Length)
+            {
+                error = "不支持的图元类型";
+                return false;
+            }
             if (typeIndex == 4)
             {
                 if (v == null || v.Length < 4 || v.Length % 2 != 0)
@@ -413,7 +425,7 @@ namespace UpperComputer.Ui
                     shape = c;
                     return true;
                 }
-                default:
+                case 3:
                 {
                     if (v[2] <= 0)
                     {
@@ -443,6 +455,37 @@ namespace UpperComputer.Ui
                     shape = a;
                     return true;
                 }
+                case 5:
+                {
+                    if (v[2] <= 0)
+                    {
+                        error = "外半径必须大于 0";
+                        return false;
+                    }
+                    if (v[3] <= 0 || v[3] >= v[2])
+                    {
+                        error = "内半径必须大于 0 且小于外半径";
+                        return false;
+                    }
+                    int points = (int)Math.Round(v[4]);
+                    if (Math.Abs(v[4] - points) >= 1e-6 || points < 3 || points > 100)
+                    {
+                        error = "角数必须为 3~100 的整数";
+                        return false;
+                    }
+                    shape = ShapeBuilder.CreateStar(
+                        new GeoPoint(v[0], v[1]),
+                        v[2],
+                        v[3],
+                        points,
+                        Math.PI / 2.0,
+                        "输入",
+                        color);
+                    return true;
+                }
+                default:
+                    error = "不支持的图元类型";
+                    return false;
             }
         }
     }

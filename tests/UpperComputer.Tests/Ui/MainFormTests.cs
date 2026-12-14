@@ -1,6 +1,10 @@
+using System.Collections.Generic;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using UpperComputer.Models;
+using UpperComputer.Services;
 using UpperComputer.Tests.Helpers;
+using UpperComputer.Ui;
 
 namespace UpperComputer.Tests.Ui
 {
@@ -93,6 +97,97 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsNotNull(homeLabel);
                 Assert.AreEqual("N/A", posLabel.Text);
                 Assert.AreEqual("N/A", homeLabel.Text);
+            }
+        }
+
+        [TestMethod]
+        public void DrawingTools_StarAndFreehand_SelectableFromToolbarAndEditMenu()
+        {
+            using (TestMainForm form = new TestMainForm())
+            {
+                Assert.IsTrue(form.HasToolbarButton("星形"));
+                Assert.IsTrue(form.HasToolbarButton("自由曲线"));
+                Assert.IsTrue(form.HasMenuItem("星形工具"));
+                Assert.IsTrue(form.HasMenuItem("自由曲线工具"));
+
+                form.ClickToolbarButton("星形");
+                Assert.AreEqual(ToolMode.Star, form.Canvas.Tool);
+                Assert.IsTrue(form.IsToolbarButtonChecked("星形"));
+                Assert.IsTrue(form.IsMenuItemChecked("星形工具"));
+                Assert.IsFalse(form.IsToolbarButtonChecked("选择"));
+
+                form.ClickToolbarButton("自由曲线");
+                Assert.AreEqual(ToolMode.Freehand, form.Canvas.Tool);
+                Assert.IsTrue(form.IsToolbarButtonChecked("自由曲线"));
+                Assert.IsTrue(form.IsMenuItemChecked("自由曲线工具"));
+                Assert.IsFalse(form.IsToolbarButtonChecked("星形"));
+
+                form.ClickMenuItem("星形工具");
+                Assert.AreEqual(ToolMode.Star, form.Canvas.Tool);
+                Assert.IsTrue(form.IsToolbarButtonChecked("星形"));
+
+                form.ClickMenuItem("自由曲线工具");
+                Assert.AreEqual(ToolMode.Freehand, form.Canvas.Tool);
+                Assert.IsTrue(form.IsToolbarButtonChecked("自由曲线"));
+            }
+        }
+
+        [TestMethod]
+        public void MotionMenuItems_RemainDisabledEvenAfterConnect()
+        {
+            StubConnectedPmacService stub = new StubConnectedPmacService();
+            using (TestMainForm form = new TestMainForm(stub))
+            {
+                IList<ToolStripMenuItem> motionItems = form.GetDropDownMenuItems("运动");
+                Assert.HasCount(4, motionItems);
+                foreach (ToolStripMenuItem item in motionItems)
+                {
+                    Assert.IsFalse(item.Enabled, "Motion menu item should stay disabled before connect: " + item.Text);
+                }
+
+                form.ClickToolbarButton("连接");
+                Assert.IsTrue(stub.IsConnected);
+                Assert.IsFalse(form.IsToolbarButtonEnabled("连接"));
+                Assert.IsTrue(form.IsToolbarButtonEnabled("断开"));
+
+                foreach (ToolStripMenuItem item in motionItems)
+                {
+                    Assert.IsFalse(item.Enabled, "Unimplemented motion menu item must remain disabled after connect: " + item.Text);
+                }
+            }
+        }
+
+        private sealed class StubConnectedPmacService : IPmacService
+        {
+            public bool IsConnected { get; private set; }
+
+            public bool Connect()
+            {
+                IsConnected = true;
+                return true;
+            }
+
+            public void Disconnect()
+            {
+                IsConnected = false;
+            }
+
+            public string SendCommand(string command)
+            {
+                return string.Empty;
+            }
+
+            public string ReadVariable(string variable)
+            {
+                return string.Empty;
+            }
+
+            public MachineStatus GetStatus()
+            {
+                return new MachineStatus
+                {
+                    ConnectionText = IsConnected ? "PcommServer 已连接" : "未连接"
+                };
             }
         }
     }

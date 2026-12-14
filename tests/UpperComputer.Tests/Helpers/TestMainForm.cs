@@ -3,12 +3,22 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
+using UpperComputer.Services;
 using UpperComputer.Ui;
 
 namespace UpperComputer.Tests.Helpers
 {
     internal sealed class TestMainForm : MainForm
     {
+        public TestMainForm()
+        {
+        }
+
+        public TestMainForm(IPmacService service)
+            : base(service)
+        {
+        }
+
         public void ClickToolbarButton(string text)
         {
             ToolStripItem item = FindToolbarButton(text);
@@ -23,6 +33,18 @@ namespace UpperComputer.Tests.Helpers
             return FindToolbarButton(text) != null;
         }
 
+        public bool IsToolbarButtonChecked(string text)
+        {
+            ToolStripButton btn = FindToolbarButton(text) as ToolStripButton;
+            return btn != null && btn.Checked;
+        }
+
+        public bool IsToolbarButtonEnabled(string text)
+        {
+            ToolStripItem item = FindToolbarButton(text);
+            return item != null && item.Enabled;
+        }
+
         public void ClickMenuItem(string text)
         {
             ToolStripMenuItem item = FindMenuItem(text);
@@ -35,6 +57,28 @@ namespace UpperComputer.Tests.Helpers
         public bool HasMenuItem(string text)
         {
             return FindMenuItem(text) != null;
+        }
+
+        public bool IsMenuItemChecked(string text)
+        {
+            ToolStripMenuItem item = FindMenuItem(text);
+            return item != null && item.Checked;
+        }
+
+        public IList<ToolStripMenuItem> GetDropDownMenuItems(string topLevelText)
+        {
+            if (MainMenuStrip == null)
+            {
+                return new List<ToolStripMenuItem>();
+            }
+            ToolStripMenuItem top = MainMenuStrip.Items
+                .OfType<ToolStripMenuItem>()
+                .FirstOrDefault(item => item.Text == topLevelText);
+            if (top == null)
+            {
+                return new List<ToolStripMenuItem>();
+            }
+            return top.DropDownItems.OfType<ToolStripMenuItem>().ToList();
         }
 
         public bool HasTopLevelMenu(string text)

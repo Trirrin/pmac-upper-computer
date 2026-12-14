@@ -25,6 +25,8 @@ namespace UpperComputer.Ui
         private ToolStripMenuItem circleToolStripMenuItem;
         private ToolStripMenuItem arcToolStripMenuItem;
         private ToolStripMenuItem polylineToolStripMenuItem;
+        private ToolStripMenuItem starToolStripMenuItem;
+        private ToolStripMenuItem freehandToolStripMenuItem;
         private ToolStripMenuItem inputCoordToolStripMenuItem;
         private ToolStripMenuItem undoTooStripMenuItem;
         private ToolStripMenuItem deleteToolStripMenuItem;
@@ -52,6 +54,8 @@ namespace UpperComputer.Ui
         private ToolStripButton btnCircle;
         private ToolStripButton btnArc;
         private ToolStripButton btnPolyline;
+        private ToolStripButton btnStar;
+        private ToolStripButton btnFreehand;
         private ToolStripButton btnInput;
         private ToolStripSeparator sepTool1;
         private ToolStripButton btnUndo;
@@ -113,6 +117,8 @@ namespace UpperComputer.Ui
             this.circleToolStripMenuItem = new ToolStripMenuItem();
             this.arcToolStripMenuItem = new ToolStripMenuItem();
             this.polylineToolStripMenuItem = new ToolStripMenuItem();
+            this.starToolStripMenuItem = new ToolStripMenuItem();
+            this.freehandToolStripMenuItem = new ToolStripMenuItem();
             this.inputCoordToolStripMenuItem = new ToolStripMenuItem();
             this.undoTooStripMenuItem = new ToolStripMenuItem();
             this.deleteToolStripMenuItem = new ToolStripMenuItem();
@@ -137,6 +143,8 @@ namespace UpperComputer.Ui
             this.btnCircle = new ToolStripButton();
             this.btnArc = new ToolStripButton();
             this.btnPolyline = new ToolStripButton();
+            this.btnStar = new ToolStripButton();
+            this.btnFreehand = new ToolStripButton();
             this.btnInput = new ToolStripButton();
             this.sepTool1 = new ToolStripSeparator();
             this.btnUndo = new ToolStripButton();
@@ -220,6 +228,8 @@ namespace UpperComputer.Ui
                 this.circleToolStripMenuItem,
                 this.arcToolStripMenuItem,
                 this.polylineToolStripMenuItem,
+                this.starToolStripMenuItem,
+                this.freehandToolStripMenuItem,
                 this.inputCoordToolStripMenuItem,
                 this.undoTooStripMenuItem,
                 this.deleteToolStripMenuItem,
@@ -243,6 +253,12 @@ namespace UpperComputer.Ui
             this.polylineToolStripMenuItem.Text = "折线工具";
             this.polylineToolStripMenuItem.Tag = "Polyline";
             this.polylineToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.starToolStripMenuItem.Text = "星形工具";
+            this.starToolStripMenuItem.Tag = "Star";
+            this.starToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
+            this.freehandToolStripMenuItem.Text = "自由曲线工具";
+            this.freehandToolStripMenuItem.Tag = "Freehand";
+            this.freehandToolStripMenuItem.Click += new System.EventHandler(this.editToolItem_Click);
             this.inputCoordToolStripMenuItem.Text = "坐标输入…";
             this.inputCoordToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.I;
             this.inputCoordToolStripMenuItem.Click += new System.EventHandler(this.inputCoordToolStripMenuItem_Click);
@@ -290,8 +306,9 @@ namespace UpperComputer.Ui
             this.readoutToolStripMenuItem.CheckOnClick = true;
             this.readoutToolStripMenuItem.Click += new System.EventHandler(this.readoutToolStripMenuItem_Click);
 
-            // 运动
+            // Motion menu (disabled until Stage 3 controller linkage)
             this.motionToolStripMenuItem.Text = "运动";
+            this.motionToolStripMenuItem.DropDown.ShowItemToolTips = true;
             this.motionToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
             {
                 this.homeToolStripMenuItem,
@@ -299,10 +316,18 @@ namespace UpperComputer.Ui
                 this.jogMinusToolStripMenuItem,
                 this.stopToolStripMenuItem
             });
-            this.homeToolStripMenuItem.Text = "回零";
-            this.jogPlusToolStripMenuItem.Text = "点动 +";
-            this.jogMinusToolStripMenuItem.Text = "点动 -";
-            this.stopToolStripMenuItem.Text = "停止";
+            this.homeToolStripMenuItem.Text = "回零（第三阶段接入）";
+            this.homeToolStripMenuItem.Enabled = false;
+            this.homeToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
+            this.jogPlusToolStripMenuItem.Text = "点动 +（第三阶段接入）";
+            this.jogPlusToolStripMenuItem.Enabled = false;
+            this.jogPlusToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
+            this.jogMinusToolStripMenuItem.Text = "点动 -（第三阶段接入）";
+            this.jogMinusToolStripMenuItem.Enabled = false;
+            this.jogMinusToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
+            this.stopToolStripMenuItem.Text = "停止（第三阶段接入）";
+            this.stopToolStripMenuItem.Enabled = false;
+            this.stopToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
 
             // 工具条
             this.toolStrip1.Dock = DockStyle.Left;
@@ -316,6 +341,8 @@ namespace UpperComputer.Ui
                 this.btnCircle,
                 this.btnArc,
                 this.btnPolyline,
+                this.btnStar,
+                this.btnFreehand,
                 this.btnInput,
                 this.sepTool1,
                 this.btnUndo,
@@ -357,6 +384,16 @@ namespace UpperComputer.Ui
             this.btnPolyline.CheckOnClick = true;
             this.btnPolyline.DisplayStyle = ToolStripItemDisplayStyle.Text;
             this.btnPolyline.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnStar.Text = "星形";
+            this.btnStar.Tag = "Star";
+            this.btnStar.CheckOnClick = true;
+            this.btnStar.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnStar.Click += new System.EventHandler(this.btnTool_Click);
+            this.btnFreehand.Text = "自由曲线";
+            this.btnFreehand.Tag = "Freehand";
+            this.btnFreehand.CheckOnClick = true;
+            this.btnFreehand.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnFreehand.Click += new System.EventHandler(this.btnTool_Click);
             this.btnInput.Text = "输入坐标";
             this.btnInput.DisplayStyle = ToolStripItemDisplayStyle.Text;
             this.btnInput.Click += new System.EventHandler(this.inputCoordToolStripMenuItem_Click);

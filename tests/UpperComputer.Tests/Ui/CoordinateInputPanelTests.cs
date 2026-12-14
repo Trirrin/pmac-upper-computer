@@ -88,5 +88,64 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsLessThanOrEqualTo(addButton.Left - 4, maxBoxRight);
             }
         }
+
+        [TestMethod]
+        public void TryBuild_Star_SucceedsAndRejectsInvalidRadiiOrPointCount()
+        {
+            GeoShape shape;
+            string error;
+
+            Assert.IsTrue(CoordinateInputPanel.TryBuild(5, new double[] { 10, 20, 25, 10, 5 }, out shape, out error));
+            PolylineShape star5 = shape as PolylineShape;
+            Assert.IsNotNull(star5);
+            Assert.HasCount(11, star5.Points);
+            Assert.AreEqual(10.0, star5.Points[0].X, 1e-6);
+            Assert.AreEqual(45.0, star5.Points[0].Y, 1e-6);
+            Assert.AreEqual(star5.Points[0].X, star5.Points[10].X, 1e-9);
+            Assert.AreEqual(star5.Points[0].Y, star5.Points[10].Y, 1e-9);
+
+            Assert.IsTrue(CoordinateInputPanel.TryBuild(5, new double[] { 0, 0, 30, 12, 6 }, out shape, out error));
+            Assert.HasCount(13, ((PolylineShape)shape).Points);
+
+            Assert.IsFalse(CoordinateInputPanel.TryBuild(5, new double[] { 0, 0, 0, 5, 5 }, out shape, out error));
+            Assert.IsFalse(CoordinateInputPanel.TryBuild(5, new double[] { 0, 0, 20, 0, 5 }, out shape, out error));
+            Assert.IsFalse(CoordinateInputPanel.TryBuild(5, new double[] { 0, 0, 20, 20, 5 }, out shape, out error));
+            Assert.IsFalse(CoordinateInputPanel.TryBuild(5, new double[] { 0, 0, 20, 10, 2 }, out shape, out error));
+            Assert.IsFalse(CoordinateInputPanel.TryBuild(5, new double[] { 0, 0, 20, 10, 4.5 }, out shape, out error));
+            Assert.IsFalse(CoordinateInputPanel.TryBuild(5, new double[] { 0, 0, 20, 10, 101 }, out shape, out error));
+        }
+
+        [TestMethod]
+        public void TryParseNumbers_StarCompactAndSplitLayout_FitsNarrowPanel()
+        {
+            double[] values;
+            string error;
+
+            Assert.IsTrue(CoordinateInputPanel.TryParseNumbers("10 20 25 10 5", 5, out values, out error));
+            Assert.HasCount(5, values);
+            Assert.AreEqual(25.0, values[2], 1e-9);
+
+            Assert.IsTrue(CoordinateInputPanel.TryParseNumbers("10.20.25.10.5", 5, out values, out error));
+            Assert.HasCount(5, values);
+
+            Assert.IsFalse(CoordinateInputPanel.TryParseNumbers("10 20 25", 5, out values, out error));
+
+            using (CoordinateInputPanel panel = new CoordinateInputPanel())
+            {
+                panel.Width = 700;
+                ComboBox combo = panel.Controls.OfType<ComboBox>().First();
+                Button splitButton = panel.Controls.OfType<Button>().First(btn => btn.Text == "分项");
+                Button addButton = panel.Controls.OfType<Button>().First(btn => btn.Text == "添加");
+
+                Assert.AreEqual("星形", combo.Items[5].ToString());
+                splitButton.PerformClick();
+                combo.SelectedIndex = 5;
+
+                int maxBoxRight = panel.Controls.OfType<TextBox>()
+                    .Where(tb => tb.Visible)
+                    .Max(tb => tb.Right);
+                Assert.IsLessThanOrEqualTo(addButton.Left - 4, maxBoxRight);
+            }
+        }
     }
 }

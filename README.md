@@ -10,11 +10,11 @@
 
 | 分类 | 能力 | 入口 |
 | --- | --- | --- |
-| 绘制 | 直线（按住拖）、矩形（对角拖，边平行坐标轴）、圆（圆心向外拖）、圆弧（三点定弧）、折线（逐点单击，右键/双击收尾） | 左侧工具栏 / 编辑菜单 |
-| 预览 | 未完成的多步图形实时预览：折线画已确定段 + 橡皮筋，圆弧两点后按三点实时预览弧，矩形/直线/圆拖动中虚线预览并标注尺寸 | 自动 |
+| 绘制 | 直线（按住拖）、矩形（对角拖，边平行坐标轴）、圆（圆心向外拖）、圆弧（三点定弧）、折线（逐点单击，右键/双击收尾）、星形（中心向外拖五角星）、自由曲线（按住左键连续手绘，松开自动抽稀成折线） | 左侧工具栏 / 编辑菜单 |
+| 预览 | 未完成的多步图形实时预览：折线画已确定段 + 橡皮筋，圆弧两点后按三点实时预览弧，矩形/直线/圆/星形拖动中虚线预览并标注尺寸，自由曲线拖动中实线预览并标注长度 | 自动 |
 | 几何提示 | 端点/圆心吸附、落到既有边上、同一条 X/Y 坐标线（共线）、圆与圆内外切自动吸附 | 自动，画布右下角提示牌 |
 | 编辑 | 点选（7 px 容差）、删除 Del、清空、撤销 Ctrl+Z（整表快照，最多 100 步） | 工具栏 / 编辑菜单 |
-| 输入 | 底部常驻单行输入条（无外框、高度 = 一个标准输入框，非弹窗）：最左为图元下拉，中间一个文本框可用纯数字连写（如 `12.53.12.45` → 12, 53, 12, 45），右端"添加"与"分项/单行"切换按钮；输入时画布仍可继续操作，Ctrl+I 聚焦或收起 | 底部输入条 / 编辑菜单 / 工具栏"输入坐标" |
+| 输入 | 底部常驻单行输入条（无外框、高度 = 一个标准输入框，非弹窗）：支持直线、矩形、圆、圆弧、折线、星形；最左为图元下拉，中间一个文本框可用纯数字连写（如 `12.53.12.45` → 12, 53, 12, 45），右端"添加"与"分项/单行"切换按钮；输入时画布仍可继续操作，Ctrl+I 聚焦或收起 | 底部输入条 / 编辑菜单 / 工具栏"输入坐标" |
 | 视图 | 坐标轴（X/Y 轴、箭头、原点 O 标记、随缩放自适应的 1/2/5×10ⁿ 刻度）、光标旁实时机床坐标读数、滚轮缩放（以光标为锚点）、中键平移、**WASD / 方向键平移、选择工具下左键拖动平移**、适应窗口、1:1 复位、网格显示与 1 mm 网格捕捉、Esc 取消当前绘制 | 视图菜单 / 键盘 / 鼠标 |
 | 布局 | 无状态栏：底部只有一条 34 px 无外框输入条并紧贴窗口下沿，其余区域全部是画布；操作结果与输入错误改在画布右下提示牌停留 3 秒 | 自动 |
 | 文件 | 打开 **DWG / DXF**（ACadSharp 统一解析，DWG 覆盖 R14~2018，含块引用、样条、椭圆、ByLayer 颜色与机械标注过滤）、`.ucg` 工程、保存 / 另存为、**导出 DXF / 导出 DWG 图纸**（AC1032 毫米制，主流 CAD 可直接打开）；有图元且被修改时标题带 `*`，关闭、新建、打开前才询问保存（空白画布不打扰） | 文件菜单 |
@@ -72,7 +72,7 @@ $p.ExitCode
   "tests\UpperComputer.Tests\bin\x86\Debug\UpperComputer.Tests.dll" /Platform:x86
 ```
 
-当前共 13 个测试类、37 项测试（全部 PASS）：
+当前共 14 个测试类、52 项测试（全部 PASS）：
 
 | 测试类 | 覆盖范围 | 用例数 |
 | --- | --- | --- |
@@ -82,13 +82,14 @@ $p.ExitCode
 | `Services/DwgParserTests` | 机械标注过滤、英寸制块单位/基点/阵列缩放、具名块计数排除匿名块 | 3 |
 | `Services/CadRoundTripTests` | DXF/DWG 导出往返、DXF 块结构还原、DWG 块与圆弧角度往返 | 4 |
 | `Services/ShapeTransformTests` | 镜像圆弧角度翻转与非均匀缩放圆旋转朝向 | 1 |
+| `Services/ShapeBuilderTests` | 星形闭合点列生成与非法参数拒绝、自由曲线 RDP 抽稀（含闭合环）、星形/自由曲线 `.ucg`/DXF/DWG 往返 | 5 |
 | `Services/ShapeFileTests` | `.ucg` 工程文件读写往返 | 1 |
 | `Services/GeometryAdvisorTests` | 外切吸附、内切标注、水平/竖直共线延长线吸附 | 3 |
-| `Ui/CanvasDrawingTests` | 直线/圆/折线交互绘制、三点定弧、矩形绘制、五类图元入图与 Id 前缀 | 4 |
+| `Ui/CanvasDrawingTests` | 直线/圆/折线交互绘制、三点定弧、矩形绘制、五类图元入图与 Id 前缀、星形拖拽/撤销与过小拦截、自由曲线免网格连续绘制/闭合环/取消 | 9 |
 | `Ui/CanvasSnapTests` | 开启网格时优先端点吸附与标记居中、直接点击吸附、折线闭合与提示清理 | 2 |
-| `Ui/CanvasViewAndRenderingTests` | 适应窗口居中、未完成预览渲染、坐标轴与读数、刻度自适应、平移、浅圆弧包围盒/夹点/`YFlip=false` 矩形 | 6 |
-| `Ui/CoordinateInputPanelTests` | 五类图元数值构造与非法参数拒绝、纯数字连写与多分隔符解析、圆弧终角规约与窄窗口分项布局 | 3 |
-| `Ui/MainFormTests` | 载入/新建清撤销栈与视图操作不置脏、输入框 Delete/Ctrl+Z 快捷键隔离、生产界面不暴露自检控件、未连接时状态面板显示 `N/A` | 4 |
+| `Ui/CanvasViewAndRenderingTests` | 适应窗口居中、折线/圆弧/矩形/星形/自由曲线预览渲染、坐标轴与读数、刻度自适应、平移、浅圆弧包围盒/夹点/`YFlip=false` 矩形 | 7 |
+| `Ui/CoordinateInputPanelTests` | 六类图元（含星形）数值构造与非法参数拒绝、纯数字连写与多分隔符解析、圆弧终角规约与窄窗口分项布局 | 5 |
+| `Ui/MainFormTests` | 载入/新建清撤销栈与视图操作不置脏、输入框 Delete/Ctrl+Z 快捷键隔离、生产界面不暴露自检控件、未连接时状态面板显示 `N/A`、星形/自由曲线工具切换同步、`运动` 菜单在连接后保持禁用 | 6 |
 
 UI 测试类统一标注 `[STATestClass]`，通过 `Helpers/TestCanvas` 与 `Helpers/TestMainForm` 在无人工点按环境下驱动。
 
@@ -158,6 +159,7 @@ UpperComputer.sln
 │  │  ├─ DwgWriterEx             图元 → DWG（AC1032 二进制，经 ACadSharp，含块还原）
 │  │  ├─ ShapeTransform          块内实体的正 / 逆变换（DXF、DWG、导出共用）
 │  │  ├─ BlockBuilder            导出前按块实例分组、筛可还原实例
+│  │  ├─ ShapeBuilder            星形闭合折线构造与自由曲线 RDP 抽稀
 │  │  ├─ IMapper / CoordinateMapper                         像素 ↔ 机床坐标
 │  │  ├─ GeometryAdvisor         端点吸附、边上吸附、共线判断、圆相切判定
 │  │  └─ ShapeFile               .ucg 工程读写（DataContractJson）
@@ -169,7 +171,7 @@ UpperComputer.sln
 ├─ tests/UpperComputer.Tests/
 │  ├─ UpperComputer.Tests.csproj 独立 MSTest 测试工程（不进入生产产物）
 │  ├─ Helpers/                   TestCanvas / TestMainForm / CadTestFixtures / TempDirectory
-│  ├─ Services/                  8 个服务层测试类
+│  ├─ Services/                  9 个服务层测试类
 │  └─ Ui/                        5 个 WinForms 界面交互测试类（[STATestClass]）
 ├─ Samples/sample.dxf            验收用样图（四类基础 DXF 实体）
 ├─ Samples/blocks.dxf            块引用 + 样条 + 椭圆的验收样图
@@ -248,5 +250,5 @@ UpperComputer.sln
 
 1. 将 `PmacPcommService` 的轮询与下发迁移到独立通信线程。
 2. `PmacPcommService.Connect()` 内依次 `SelectDevice(0, out …)` → `Open(…)`；`SendCommand` 走 `Pmac.GetResponse`。
-3. 点动/回零/停止指令经 `IPmacService.SendCommand` 下发（本机仅 #1/#2 两轴，紧急下电走 `#1K #2K` / `^K`，勿用 `J/` 当下电，因 `J/` 会使开环电机重新闭环）。
+3. 点动/回零/停止指令经 `IPmacService.SendCommand` 下发并启用 `运动` 菜单项（第二阶段保持禁用，避免未接线/未联调空按钮；本机仅 #1/#2 两轴，紧急下电走 `#1K #2K` / `^K`，勿用 `J/` 当下电，因 `J/` 会使开环电机重新闭环）。
 4. 在 `PmacPcommService.GetStatus()` 中接入真实下位机状态读取：`#1P`/`#2P`（counts，1000 cts = 1 mm）或 `M162`/`M262 ÷ 3072` 填充坐标，配合 `M139`/`M239`（驱动器使能）、`M145`/`M245`（回零完成）与 `#n?` 限位/报错状态（接入前统一留空并显示 `N/A`）。

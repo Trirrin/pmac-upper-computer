@@ -67,6 +67,7 @@
     <Compile Include="Services\DxfParserTests.cs" />
     <Compile Include="Services\GeometryAdvisorTests.cs" />
     <Compile Include="Services\PmacServiceTests.cs" />
+    <Compile Include="Services\ShapeBuilderTests.cs" />
     <Compile Include="Services\ShapeFileTests.cs" />
     <Compile Include="Services\ShapeTransformTests.cs" />
     <Compile Include="Ui\CanvasDrawingTests.cs" />

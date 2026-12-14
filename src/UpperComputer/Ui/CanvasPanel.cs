@@ -15,7 +15,9 @@ namespace UpperComputer.Ui
         Rectangle,
         Circle,
         Arc,
-        Polyline
+        Polyline,
+        Star,
+        Freehand
     }
 
     /// <summary>
@@ -59,6 +61,7 @@ namespace UpperComputer.Ui
         private Point _panLastPx;
         private readonly List<GeoPoint> _polyPoints = new List<GeoPoint>();
         private readonly List<GeoPoint> _arcPoints = new List<GeoPoint>();
+        private readonly List<GeoPoint> _freehandPoints = new List<GeoPoint>();
         private readonly List<List<GeoShape>> _undo = new List<List<GeoShape>>();
         private int _seq;
         private bool _hasSnap;
@@ -200,10 +203,11 @@ namespace UpperComputer.Ui
 
         public void CancelCurrent()
         {
-            bool dirty = _dragging || _polyPoints.Count > 0 || _arcPoints.Count > 0;
+            bool dirty = _dragging || _polyPoints.Count > 0 || _arcPoints.Count > 0 || _freehandPoints.Count > 0;
             _dragging = false;
             _polyPoints.Clear();
             _arcPoints.Clear();
+            _freehandPoints.Clear();
             ClearNotice();
             if (dirty)
             {
@@ -341,6 +345,12 @@ namespace UpperComputer.Ui
                 case ToolMode.Polyline:
                     HintChanged("折线：逐点单击，右键或双击结束");
                     break;
+                case ToolMode.Star:
+                    HintChanged("星形：按住左键从中心向外拖出五角星大小与朝向");
+                    break;
+                case ToolMode.Freehand:
+                    HintChanged("自由曲线：按住左键自由拖动绘制，松开结束");
+                    break;
                 default:
                     HintChanged("选择：单击图元选中，Delete 删除；滚轮缩放，中键平移");
                     break;
@@ -390,11 +400,24 @@ namespace UpperComputer.Ui
                 case ToolMode.Line:
                 case ToolMode.Rectangle:
                 case ToolMode.Circle:
+                case ToolMode.Star:
                     _dragging = true;
                     _dragStartPx = e.Location;
                     _dragStartMm = m;
                     _dragCurMm = m;
                     break;
+                case ToolMode.Freehand:
+                {
+                    GeoPoint exact = Mapper.PixelToMachine(new GeoPoint(e.X, e.Y));
+                    _dragging = true;
+                    _dragStartPx = e.Location;
+                    _dragStartMm = exact;
+                    _dragCurMm = exact;
+                    _freehandPoints.Clear();
+                    _freehandPoints.Add(exact);
+                    Invalidate();
+                    break;
+                }
                 case ToolMode.Arc:
                     _arcPoints.Add(m);
                     if (_arcPoints.Count == 3)
@@ -454,6 +477,15 @@ namespace UpperComputer.Ui
 
             bool snapChanged = UpdateAdvisor(e.Location);
 
+            if (_tool == ToolMode.Freehand && _dragging)
+            {
+                double minStepMm = 3.0 / Math.Max(Mapper.Config.Scale, 1e-6);
+                if (_freehandPoints.Count == 0 || Distance(_freehandPoints[_freehandPoints.Count - 1], _dragCurMm) >= minStepMm)
+                {
+                    _freehandPoints.Add(_dragCurMm);
+                }
+            }
+
             if (snapChanged || ShowMouseReadout || _dragging || _polyPoints.Count > 0 || _arcPoints.Count > 0)
             {
                 Invalidate();
@@ -473,6 +505,17 @@ namespace UpperComputer.Ui
             bool prevHasSnap = _hasSnap;
             GeoPoint prevSnap = _snapMm;
             string prevNotice = _notice;
+
+            if (_tool == ToolMode.Freehand)
+            {
+                _hasSnap = false;
+                _dragCurMm = Mapper.PixelToMachine(new GeoPoint(px.X, px.Y));
+                if (_noticeHoldTicks == 0)
+                {
+                    SetNotice(string.Empty);
+                }
+                return prevHasSnap || _notice != prevNotice;
+            }
 
             GeoPoint exactMm;
             SnapResult snap = ProbeAt(px, out exactMm);
@@ -616,7 +659,9 @@ namespace UpperComputer.Ui
             }
 
             _dragging = false;
-            GeoPoint end = ToMachine(e.Location);
+            GeoPoint end = _tool == ToolMode.Freehand
+                ? Mapper.PixelToMachine(new GeoPoint(e.X, e.Y))
+                : ToMachine(e.Location);
             if (_tool == ToolMode.Line)
             {
                 double d = Distance(_dragStartMm, end);
@@ -671,6 +716,49 @@ namespace UpperComputer.Ui
                         Radius = r
                     });
                 }
+            }
+            else if (_tool == ToolMode.Star)
+            {
+                double outerR = Distance(_dragStartMm, end);
+                if (outerR * Mapper.Config.Scale > 3)
+                {
+                    double startAngle = Math.Atan2(end.Y - _dragStartMm.Y, end.X - _dragStartMm.X);
+                    PolylineShape star = ShapeBuilder.CreateStar(
+                        _dragStartMm,
+                        outerR,
+                        outerR * ShapeBuilder.RegularPentagramInnerRatio,
+                        ShapeBuilder.DefaultStarPoints,
+                        startAngle,
+                        "手工",
+                        Color.FromArgb(30, 30, 30));
+                    if (star != null)
+                    {
+                        star.Id = NextId("P");
+                        PushUndo();
+                        AddShape(star);
+                    }
+                }
+            }
+            else if (_tool == ToolMode.Freehand)
+            {
+                if (_freehandPoints.Count == 0 || Distance(_freehandPoints[_freehandPoints.Count - 1], end) > 1e-6)
+                {
+                    _freehandPoints.Add(end);
+                }
+                if (_freehandPoints.Count >= 2 && PathLength(_freehandPoints) * Mapper.Config.Scale > 3)
+                {
+                    double epsMm = 0.75 / Math.Max(Mapper.Config.Scale, 1e-6);
+                    PushUndo();
+                    PolylineShape pl = new PolylineShape
+                    {
+                        Id = NextId("P"),
+                        Layer = "手工",
+                        Color = Color.FromArgb(30, 30, 30)
+                    };
+                    pl.Points.AddRange(ShapeBuilder.SimplifyPolyline(_freehandPoints, epsMm));
+                    AddShape(pl);
+                }
+                _freehandPoints.Clear();
             }
             ClearNotice();
             Invalidate();
@@ -857,6 +945,16 @@ namespace UpperComputer.Ui
             double dx = a.X - b.X;
             double dy = a.Y - b.Y;
             return Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        private static double PathLength(IList<GeoPoint> points)
+        {
+            double total = 0;
+            for (int i = 0; i + 1 < points.Count; i++)
+            {
+                total += Distance(points[i], points[i + 1]);
+            }
+            return total;
         }
 
         private ArcShape BuildArcFromThreePoints(GeoPoint p1, GeoPoint p2, GeoPoint p3)
@@ -1409,6 +1507,57 @@ namespace UpperComputer.Ui
                         double r = Distance(_dragStartMm, _dragCurMm) * Mapper.Config.Scale;
                         g.DrawEllipse(pen, (float)(c.X - r), (float)(c.Y - r), (float)(2 * r), (float)(2 * r));
                         DrawTip(g, string.Format("R{0:F2}", r / Math.Max(Mapper.Config.Scale, 1e-6)), Mapper.MachineToPixel(_dragCurMm));
+                    }
+                    else if (_tool == ToolMode.Star)
+                    {
+                        double outerR = Distance(_dragStartMm, _dragCurMm);
+                        if (outerR > 1e-9)
+                        {
+                            double startAngle = Math.Atan2(_dragCurMm.Y - _dragStartMm.Y, _dragCurMm.X - _dragStartMm.X);
+                            List<GeoPoint> starPts = ShapeBuilder.BuildStarPoints(
+                                _dragStartMm,
+                                outerR,
+                                outerR * ShapeBuilder.RegularPentagramInnerRatio,
+                                ShapeBuilder.DefaultStarPoints,
+                                startAngle);
+                            if (starPts != null)
+                            {
+                                PointF[] pts = new PointF[starPts.Count];
+                                for (int i = 0; i < starPts.Count; i++)
+                                {
+                                    GeoPoint q = Mapper.MachineToPixel(starPts[i]);
+                                    pts[i] = new PointF((float)q.X, (float)q.Y);
+                                }
+                                g.DrawLines(pen, pts);
+                            }
+                            DrawTip(g, string.Format("R{0:F2}", outerR), Mapper.MachineToPixel(_dragCurMm));
+                        }
+                    }
+                    else if (_tool == ToolMode.Freehand && _freehandPoints.Count >= 1)
+                    {
+                        bool appendCur = Distance(_freehandPoints[_freehandPoints.Count - 1], _dragCurMm) > 1e-6;
+                        int count = _freehandPoints.Count + (appendCur ? 1 : 0);
+                        if (count >= 2)
+                        {
+                            PointF[] pts = new PointF[count];
+                            for (int i = 0; i < _freehandPoints.Count; i++)
+                            {
+                                GeoPoint q = Mapper.MachineToPixel(_freehandPoints[i]);
+                                pts[i] = new PointF((float)q.X, (float)q.Y);
+                            }
+                            if (appendCur)
+                            {
+                                GeoPoint q = Mapper.MachineToPixel(_dragCurMm);
+                                pts[count - 1] = new PointF((float)q.X, (float)q.Y);
+                            }
+                            using (Pen solid = new Pen(Color.DodgerBlue, 1.6f))
+                            {
+                                g.DrawLines(solid, pts);
+                            }
+                            double len = PathLength(_freehandPoints)
+                                + (appendCur ? Distance(_freehandPoints[_freehandPoints.Count - 1], _dragCurMm) : 0);
+                            DrawTip(g, string.Format("{0:F1} mm", len), Mapper.MachineToPixel(_dragCurMm));
+                        }
                     }
                 }
 
