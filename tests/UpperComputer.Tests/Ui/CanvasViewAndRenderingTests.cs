@@ -47,6 +47,13 @@ namespace UpperComputer.Tests.Ui
         }
 
         [TestMethod]
+        public void PreviewRendering_InProgressStarAndFreehand_DrawsBluePreview()
+        {
+            Assert.IsGreaterThan(50, CountPreviewPixels(ToolMode.Star));
+            Assert.IsGreaterThan(50, CountPreviewPixels(ToolMode.Freehand));
+        }
+
+        [TestMethod]
         public void AxesAndMouseReadout_RendersAxisLineAndReadoutText()
         {
             using (TestCanvas canvas = new TestCanvas())

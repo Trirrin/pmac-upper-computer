@@ -39,7 +39,6 @@ namespace UpperComputer.Ui
             timer1.Start();
             _loading = true;
             UpdateUi(_service.GetStatus());
-            SetMotionMenuEnabled(false);
             SelectTool(ToolMode.Select);
             canvasPanel1.ResetView();
             CanvasShapesChanged();
@@ -65,7 +64,10 @@ namespace UpperComputer.Ui
         {
             canvasPanel1.Tool = mode;
             canvasPanel1.Focus();
-            ToolStripButton[] buttons = new ToolStripButton[] { btnSelect, btnLine, btnRectangle, btnCircle, btnArc, btnPolyline };
+            ToolStripButton[] buttons = new ToolStripButton[]
+            {
+                btnSelect, btnLine, btnRectangle, btnCircle, btnArc, btnPolyline, btnStar, btnFreehand
+            };
             foreach (ToolStripButton b in buttons)
             {
                 b.Checked = b.Tag != null && b.Tag.ToString() == mode.ToString();
@@ -76,6 +78,8 @@ namespace UpperComputer.Ui
             circleToolStripMenuItem.Checked = mode == ToolMode.Circle;
             arcToolStripMenuItem.Checked = mode == ToolMode.Arc;
             polylineToolStripMenuItem.Checked = mode == ToolMode.Polyline;
+            starToolStripMenuItem.Checked = mode == ToolMode.Star;
+            freehandToolStripMenuItem.Checked = mode == ToolMode.Freehand;
         }
 
         private void editToolItem_Click(object sender, EventArgs e)
@@ -459,7 +463,6 @@ namespace UpperComputer.Ui
             bool ok = _service.Connect();
             btnConnect.Enabled = !ok;
             btnDisconnect.Enabled = ok;
-            SetMotionMenuEnabled(ok);
             UpdateUi(_service.GetStatus());
             if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
             {
@@ -476,7 +479,6 @@ namespace UpperComputer.Ui
             _service.Disconnect();
             btnConnect.Enabled = true;
             btnDisconnect.Enabled = false;
-            SetMotionMenuEnabled(false);
             UpdateUi(_service.GetStatus());
             if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
             {
@@ -534,14 +536,6 @@ namespace UpperComputer.Ui
             lblHome.Text = status.IsHomed.HasValue
                 ? (status.IsHomed.Value ? "已回零" : "未回零")
                 : "N/A";
-        }
-
-        private void SetMotionMenuEnabled(bool enabled)
-        {
-            homeToolStripMenuItem.Enabled = enabled;
-            jogPlusToolStripMenuItem.Enabled = enabled;
-            jogMinusToolStripMenuItem.Enabled = enabled;
-            stopToolStripMenuItem.Enabled = enabled;
         }
 
         private bool IsTextInputFocused()
