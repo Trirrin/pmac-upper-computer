@@ -126,7 +126,7 @@ namespace UpperComputer.Tests.Helpers
 
         public Label FindStatusValueLabel(string title)
         {
-            GroupBox statusGroup = Controls.OfType<GroupBox>().FirstOrDefault(g => g.Text == "状态");
+            GroupBox statusGroup = FindGroupBox(this, "状态");
             if (statusGroup == null)
             {
                 return null;
@@ -138,6 +138,24 @@ namespace UpperComputer.Tests.Helpers
                 return null;
             }
             return labels[titleIndex + 1];
+        }
+
+        private static GroupBox FindGroupBox(Control root, string text)
+        {
+            foreach (Control child in root.Controls)
+            {
+                GroupBox group = child as GroupBox;
+                if (group != null && group.Text == text)
+                {
+                    return group;
+                }
+                GroupBox nested = FindGroupBox(child, text);
+                if (nested != null)
+                {
+                    return nested;
+                }
+            }
+            return null;
         }
 
         private ToolStripItem FindToolbarButton(string text)

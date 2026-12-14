@@ -44,6 +44,92 @@ namespace UpperComputer.Services
             return false;
         }
 
+        public static bool TryReadHomed(IPmacService service, out bool isHomed)
+        {
+            isHomed = false;
+            if (service == null || !service.IsConnected)
+            {
+                return false;
+            }
+
+            double[] batch;
+            if (TryParseBatch(service.ReadVariable("M145 M245"), 2, out batch))
+            {
+                isHomed = batch[0] != 0.0 && batch[1] != 0.0;
+                return true;
+            }
+
+            double xHomed;
+            double yHomed;
+            if (TryParseSingle(service.ReadVariable("M145"), out xHomed)
+                && TryParseSingle(service.ReadVariable("M245"), out yHomed))
+            {
+                isHomed = xHomed != 0.0 && yHomed != 0.0;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool TryReadJogSpeeds(IPmacService service, out double speedX, out double speedY)
+        {
+            speedX = 0;
+            speedY = 0;
+            if (service == null || !service.IsConnected)
+            {
+                return false;
+            }
+
+            double[] batch;
+            if (TryParseBatch(service.ReadVariable("I122 I222"), 2, out batch))
+            {
+                speedX = batch[0];
+                speedY = batch[1];
+                return true;
+            }
+
+            double xSpeed;
+            double ySpeed;
+            if (TryParseSingle(service.ReadVariable("I122"), out xSpeed)
+                && TryParseSingle(service.ReadVariable("I222"), out ySpeed))
+            {
+                speedX = xSpeed;
+                speedY = ySpeed;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static MachineStatus ReadMachineStatus(IPmacService service)
+        {
+            bool connected = service != null && service.IsConnected;
+            MachineStatus status = new MachineStatus
+            {
+                ConnectionText = connected ? "PcommServer 已连接" : "未连接"
+            };
+            if (!connected)
+            {
+                return status;
+            }
+
+            double xMm;
+            double yMm;
+            if (TryReadPosition(service, out xMm, out yMm))
+            {
+                status.PosX = xMm;
+                status.PosY = yMm;
+            }
+
+            bool isHomed;
+            if (TryReadHomed(service, out isHomed))
+            {
+                status.IsHomed = isHomed;
+            }
+
+            return status;
+        }
+
         public static StageBounds ReadSoftLimits(IPmacService service)
         {
             StageBounds fallback = StageBounds.DefaultSoftLimits;

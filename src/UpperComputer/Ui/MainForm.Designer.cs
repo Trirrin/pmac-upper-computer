@@ -41,12 +41,6 @@ namespace UpperComputer.Ui
         private ToolStripMenuItem axisToolStripMenuItem;
         private ToolStripMenuItem readoutToolStripMenuItem;
 
-        private ToolStripMenuItem motionToolStripMenuItem;
-        private ToolStripMenuItem homeToolStripMenuItem;
-        private ToolStripMenuItem jogPlusToolStripMenuItem;
-        private ToolStripMenuItem jogMinusToolStripMenuItem;
-        private ToolStripMenuItem stopToolStripMenuItem;
-
         private ToolStripMenuItem debugToolStripMenuItem;
         private ToolStripMenuItem jogDebugToolStripMenuItem;
 
@@ -72,6 +66,7 @@ namespace UpperComputer.Ui
 
         private CanvasPanel canvasPanel1;
         private CoordinateInputPanel inputPanel1;
+        private Panel pnlRight;
         private GroupBox grpInfo;
         private Label lblPosTitle;
         private Label lblPos;
@@ -81,6 +76,11 @@ namespace UpperComputer.Ui
         private Label lblCount;
         private Label lblScaleTitle;
         private Label lblScale;
+        private GroupBox grpMotion;
+        private Button btnHome;
+        private Button btnGoZero;
+        private Button btnStop;
+        private Button btnManualControl;
 
         private StatusStrip statusStrip1;
         private ToolStripStatusLabel tsslConnection;
@@ -134,11 +134,6 @@ namespace UpperComputer.Ui
             this.snapToolStripMenuItem = new ToolStripMenuItem();
             this.axisToolStripMenuItem = new ToolStripMenuItem();
             this.readoutToolStripMenuItem = new ToolStripMenuItem();
-            this.motionToolStripMenuItem = new ToolStripMenuItem();
-            this.homeToolStripMenuItem = new ToolStripMenuItem();
-            this.jogPlusToolStripMenuItem = new ToolStripMenuItem();
-            this.jogMinusToolStripMenuItem = new ToolStripMenuItem();
-            this.stopToolStripMenuItem = new ToolStripMenuItem();
             this.debugToolStripMenuItem = new ToolStripMenuItem();
             this.jogDebugToolStripMenuItem = new ToolStripMenuItem();
             this.toolStrip1 = new ToolStrip();
@@ -162,6 +157,7 @@ namespace UpperComputer.Ui
             this.btnSave = new ToolStripButton();
             this.canvasPanel1 = new CanvasPanel();
             this.inputPanel1 = new CoordinateInputPanel();
+            this.pnlRight = new Panel();
             this.grpInfo = new GroupBox();
             this.lblPosTitle = new Label();
             this.lblPos = new Label();
@@ -171,6 +167,11 @@ namespace UpperComputer.Ui
             this.lblCount = new Label();
             this.lblScaleTitle = new Label();
             this.lblScale = new Label();
+            this.grpMotion = new GroupBox();
+            this.btnHome = new Button();
+            this.btnGoZero = new Button();
+            this.btnStop = new Button();
+            this.btnManualControl = new Button();
             this.statusStrip1 = new StatusStrip();
             this.tsslConnection = new ToolStripStatusLabel();
             this.tsslCoord = new ToolStripStatusLabel();
@@ -184,7 +185,6 @@ namespace UpperComputer.Ui
                 this.fileToolStripMenuItem,
                 this.editToolStripMenuItem,
                 this.viewToolStripMenuItem,
-                this.motionToolStripMenuItem,
                 this.debugToolStripMenuItem
             });
             this.menuStrip1.Location = new Point(0, 0);
@@ -312,29 +312,6 @@ namespace UpperComputer.Ui
             this.readoutToolStripMenuItem.CheckOnClick = true;
             this.readoutToolStripMenuItem.Click += new System.EventHandler(this.readoutToolStripMenuItem_Click);
 
-            // Motion menu (disabled until Stage 3 controller linkage)
-            this.motionToolStripMenuItem.Text = "运动";
-            this.motionToolStripMenuItem.DropDown.ShowItemToolTips = true;
-            this.motionToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
-            {
-                this.homeToolStripMenuItem,
-                this.jogPlusToolStripMenuItem,
-                this.jogMinusToolStripMenuItem,
-                this.stopToolStripMenuItem
-            });
-            this.homeToolStripMenuItem.Text = "回零（第三阶段接入）";
-            this.homeToolStripMenuItem.Enabled = false;
-            this.homeToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
-            this.jogPlusToolStripMenuItem.Text = "点动 +（第三阶段接入）";
-            this.jogPlusToolStripMenuItem.Enabled = false;
-            this.jogPlusToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
-            this.jogMinusToolStripMenuItem.Text = "点动 -（第三阶段接入）";
-            this.jogMinusToolStripMenuItem.Enabled = false;
-            this.jogMinusToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
-            this.stopToolStripMenuItem.Text = "停止（第三阶段接入）";
-            this.stopToolStripMenuItem.Enabled = false;
-            this.stopToolStripMenuItem.ToolTipText = "运动控制将在第三阶段联调时接入";
-
             // 调试
             this.debugToolStripMenuItem.Text = "调试";
             this.debugToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
@@ -442,11 +419,17 @@ namespace UpperComputer.Ui
             this.canvasPanel1.MouseMove += new MouseEventHandler(this.canvasPanel1_MouseMove);
             this.canvasPanel1.MouseClick += new MouseEventHandler(this.canvasPanel1_MouseClick);
 
-            // 右侧状态面板
-            this.grpInfo.Dock = DockStyle.Right;
+            // 右侧面板（状态 + 运动控制）
+            this.pnlRight.Dock = DockStyle.Right;
+            this.pnlRight.Width = 220;
+            this.pnlRight.Padding = new Padding(4, 4, 4, 4);
+            this.pnlRight.Controls.Add(this.grpMotion);
+            this.pnlRight.Controls.Add(this.grpInfo);
+
+            // 状态面板
+            this.grpInfo.Dock = DockStyle.Top;
             this.grpInfo.Text = "状态";
-            this.grpInfo.Width = 220;
-            this.grpInfo.Location = new Point(960, 25);
+            this.grpInfo.Height = 268;
             this.grpInfo.Controls.Add(this.lblPosTitle);
             this.grpInfo.Controls.Add(this.lblPos);
             this.grpInfo.Controls.Add(this.lblHomeTitle);
@@ -457,21 +440,65 @@ namespace UpperComputer.Ui
             this.grpInfo.Controls.Add(this.lblScale);
 
             this.lblPosTitle.Text = "当前坐标";
-            this.lblPosTitle.Location = new Point(15, 30);
+            this.lblPosTitle.AutoSize = true;
+            this.lblPosTitle.Location = new Point(15, 28);
             this.lblPos.Text = "N/A";
-            this.lblPos.Location = new Point(15, 52);
+            this.lblPos.AutoSize = true;
+            this.lblPos.Location = new Point(15, 50);
             this.lblHomeTitle.Text = "回零状态";
-            this.lblHomeTitle.Location = new Point(15, 90);
+            this.lblHomeTitle.AutoSize = true;
+            this.lblHomeTitle.Location = new Point(15, 86);
             this.lblHome.Text = "N/A";
-            this.lblHome.Location = new Point(15, 112);
+            this.lblHome.AutoSize = true;
+            this.lblHome.Location = new Point(15, 108);
             this.lblCountTitle.Text = "图元数量";
-            this.lblCountTitle.Location = new Point(15, 150);
+            this.lblCountTitle.AutoSize = true;
+            this.lblCountTitle.Location = new Point(15, 144);
             this.lblCount.Text = "0";
-            this.lblCount.Location = new Point(15, 172);
+            this.lblCount.AutoSize = true;
+            this.lblCount.Location = new Point(15, 166);
             this.lblScaleTitle.Text = "显示比例";
-            this.lblScaleTitle.Location = new Point(15, 210);
+            this.lblScaleTitle.AutoSize = true;
+            this.lblScaleTitle.Location = new Point(15, 202);
             this.lblScale.Text = "10.00 px/mm";
-            this.lblScale.Location = new Point(15, 232);
+            this.lblScale.AutoSize = true;
+            this.lblScale.Location = new Point(15, 224);
+
+            // 运动控制面板
+            this.grpMotion.Dock = DockStyle.Top;
+            this.grpMotion.Text = "运动控制";
+            this.grpMotion.Height = 186;
+            this.grpMotion.Controls.Add(this.btnHome);
+            this.grpMotion.Controls.Add(this.btnGoZero);
+            this.grpMotion.Controls.Add(this.btnStop);
+            this.grpMotion.Controls.Add(this.btnManualControl);
+
+            this.btnHome.Text = "回零";
+            this.btnHome.Location = new Point(15, 26);
+            this.btnHome.Size = new Size(182, 30);
+            this.btnHome.Enabled = false;
+            this.btnHome.UseVisualStyleBackColor = true;
+            this.btnHome.Click += new System.EventHandler(this.btnHome_Click);
+
+            this.btnGoZero.Text = "回到零点";
+            this.btnGoZero.Location = new Point(15, 64);
+            this.btnGoZero.Size = new Size(182, 30);
+            this.btnGoZero.Enabled = false;
+            this.btnGoZero.UseVisualStyleBackColor = true;
+            this.btnGoZero.Click += new System.EventHandler(this.btnGoZero_Click);
+
+            this.btnStop.Text = "停止";
+            this.btnStop.Location = new Point(15, 102);
+            this.btnStop.Size = new Size(182, 30);
+            this.btnStop.Enabled = false;
+            this.btnStop.UseVisualStyleBackColor = true;
+            this.btnStop.Click += new System.EventHandler(this.btnStop_Click);
+
+            this.btnManualControl.Text = "手动控制";
+            this.btnManualControl.Location = new Point(15, 140);
+            this.btnManualControl.Size = new Size(182, 30);
+            this.btnManualControl.UseVisualStyleBackColor = true;
+            this.btnManualControl.Click += new System.EventHandler(this.btnManualControl_Click);
 
             // 状态栏
             this.statusStrip1.Items.AddRange(new ToolStripItem[]
@@ -509,7 +536,7 @@ namespace UpperComputer.Ui
             this.ClientSize = new Size(1180, 600);
             this.Controls.Add(this.canvasPanel1);
             this.Controls.Add(this.inputPanel1);
-            this.Controls.Add(this.grpInfo);
+            this.Controls.Add(this.pnlRight);
             this.Controls.Add(this.toolStrip1);
             this.Controls.Add(this.statusStrip1);
             this.Controls.Add(this.menuStrip1);

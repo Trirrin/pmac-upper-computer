@@ -12,11 +12,15 @@ namespace UpperComputer.Ui
     {
         private readonly IPmacService _service;
         private JogDebugForm _jogDebugForm;
+        private bool _goZeroActive;
+        private double? _savedGoZeroSpeedX;
+        private double? _savedGoZeroSpeedY;
         private string _projectPath;
         private string _toolHint = "就绪";
         private bool _dirty;
         private bool _loading;
         private const string BaseTitle = "上位机数控工艺软件";
+        private const double GoZeroSpeedMmPerSec = 30.0;
 
         public MainForm()
             : this(new PmacPcommService())
@@ -476,6 +480,7 @@ namespace UpperComputer.Ui
             {
                 _jogDebugForm.StopMotionBeforeDisconnect();
             }
+            RestoreGoZeroSpeedIfNeeded();
             _service.Disconnect();
             btnConnect.Enabled = true;
             btnDisconnect.Enabled = false;
@@ -487,6 +492,16 @@ namespace UpperComputer.Ui
         }
 
         private void jogDebugToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            OpenJogDebugForm();
+        }
+
+        private void btnManualControl_Click(object sender, EventArgs e)
+        {
+            OpenJogDebugForm();
+        }
+
+        private void OpenJogDebugForm()
         {
             if (_jogDebugForm == null || _jogDebugForm.IsDisposed)
             {
@@ -501,6 +516,108 @@ namespace UpperComputer.Ui
                 _jogDebugForm.WindowState = FormWindowState.Normal;
             }
             _jogDebugForm.Activate();
+        }
+
+        private void btnHome_Click(object sender, EventArgs e)
+        {
+            if (!_service.IsConnected)
+            {
+                SetAlarm("请先连接控制器");
+                return;
+            }
+            string r1 = _service.SendCommand("ENABLE PLC 14");
+            string r2 = _service.SendCommand("P3000=1");
+            if (PmacStageTelemetry.IsErrorResponse(r1) || PmacStageTelemetry.IsErrorResponse(r2))
+            {
+                SetAlarm("回零启动失败：" + (PmacStageTelemetry.IsErrorResponse(r2) ? r2 : r1));
+                return;
+            }
+            SetAlarm("已启动回零");
+        }
+
+        private void btnGoZero_Click(object sender, EventArgs e)
+        {
+            if (!_service.IsConnected)
+            {
+                SetAlarm("请先连接控制器");
+                return;
+            }
+            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm.StopMotionBeforeDisconnect();
+            }
+            if (!_goZeroActive)
+            {
+                double sx;
+                double sy;
+                if (PmacStageTelemetry.TryReadJogSpeeds(_service, out sx, out sy))
+                {
+                    _savedGoZeroSpeedX = sx;
+                    _savedGoZeroSpeedY = sy;
+                }
+                else
+                {
+                    _savedGoZeroSpeedX = null;
+                    _savedGoZeroSpeedY = null;
+                }
+            }
+
+            string speedResp = _service.SendCommand(string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "I122={0:0.###} I222={0:0.###}",
+                GoZeroSpeedMmPerSec));
+            if (PmacStageTelemetry.IsErrorResponse(speedResp))
+            {
+                RestoreGoZeroSpeedIfNeeded();
+                SetAlarm("设置回零点速度失败：" + speedResp);
+                return;
+            }
+
+            string resp = _service.SendCommand("#1J=0 #2J=0");
+            if (PmacStageTelemetry.IsErrorResponse(resp))
+            {
+                RestoreGoZeroSpeedIfNeeded();
+                SetAlarm("回到零点失败：" + resp);
+                return;
+            }
+
+            _goZeroActive = true;
+            SetAlarm("正在回到零点（30 mm/s）");
+        }
+
+        private void RestoreGoZeroSpeedIfNeeded()
+        {
+            bool shouldRestore = _goZeroActive || _savedGoZeroSpeedX.HasValue || _savedGoZeroSpeedY.HasValue;
+            double? sx = _savedGoZeroSpeedX;
+            double? sy = _savedGoZeroSpeedY;
+            _goZeroActive = false;
+            _savedGoZeroSpeedX = null;
+            _savedGoZeroSpeedY = null;
+
+            if (shouldRestore && _service.IsConnected && sx.HasValue && sy.HasValue)
+            {
+                _service.SendCommand(string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "I122={0:0.###} I222={1:0.###}",
+                    sx.Value,
+                    sy.Value));
+            }
+        }
+
+        private void btnStop_Click(object sender, EventArgs e)
+        {
+            if (!_service.IsConnected)
+            {
+                return;
+            }
+            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm.StopMotionBeforeDisconnect();
+            }
+            _service.SendCommand("P3000=0");
+            _service.SendCommand("#1J/ #2J/");
+            RestoreGoZeroSpeedIfNeeded();
+            SetAlarm("已停止运动");
         }
 
         internal JogDebugForm ActiveJogDebugForm
@@ -529,6 +646,17 @@ namespace UpperComputer.Ui
                 return;
             }
 
+            bool connected = _service.IsConnected;
+            bool atZero = status.PosX.HasValue && status.PosY.HasValue
+                && Math.Abs(status.PosX.Value) <= 0.05
+                && Math.Abs(status.PosY.Value) <= 0.05;
+            if (_goZeroActive && (!connected || atZero))
+            {
+                RestoreGoZeroSpeedIfNeeded();
+            }
+            btnHome.Enabled = connected && status.IsHomed != true;
+            btnGoZero.Enabled = connected && status.IsHomed == true && !atZero;
+            btnStop.Enabled = connected;
             tsslConnection.Text = status.ConnectionText;
             lblPos.Text = status.PosX.HasValue && status.PosY.HasValue
                 ? string.Format("X={0:F2}  Y={1:F2}", status.PosX.Value, status.PosY.Value)

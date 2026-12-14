@@ -6,7 +6,6 @@ namespace UpperComputer.Services
 {
     /// <summary>
     /// PcommServer COM transport: SelectDevice -> Open -> GetResponse / GetResponseEx; Close on disconnect.
-    /// Machine position and homed state are not read yet, so GetStatus reports them as unavailable.
     /// </summary>
     public class PmacPcommService : IPmacService
     {
@@ -73,10 +72,7 @@ namespace UpperComputer.Services
 
         public MachineStatus GetStatus()
         {
-            return new MachineStatus
-            {
-                ConnectionText = IsConnected ? "PcommServer 已连接" : "未连接"
-            };
+            return PmacStageTelemetry.ReadMachineStatus(this);
         }
     }
 }

@@ -97,7 +97,97 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsNotNull(homeLabel);
                 Assert.AreEqual("N/A", posLabel.Text);
                 Assert.AreEqual("N/A", homeLabel.Text);
+                Assert.IsFalse(form.HasTopLevelMenu("运动"));
             }
+        }
+
+        [TestMethod]
+        public void ConnectedStatusAndMotionPanel_UpdatesReadoutAndDrivesMotionControls()
+        {
+            FakePmacService service = new FakePmacService();
+            service.VariableResponses["#1P #2P"] = "25000 -10500";
+            service.VariableResponses["M145 M245"] = "0 0";
+
+            using (TestMainForm form = new TestMainForm(service))
+            {
+                form.ShowInTaskbar = false;
+                form.Opacity = 0;
+                form.Show();
+
+                Button btnHome = FindButton(form, "回零");
+                Button btnGoZero = FindButton(form, "回到零点");
+                Button btnStop = FindButton(form, "停止");
+                Button btnManual = FindButton(form, "手动控制");
+
+                Assert.IsNotNull(btnHome);
+                Assert.IsNotNull(btnGoZero);
+                Assert.IsNotNull(btnStop);
+                Assert.IsNotNull(btnManual);
+                Assert.IsFalse(btnHome.Enabled);
+                Assert.IsFalse(btnGoZero.Enabled);
+                Assert.IsFalse(btnStop.Enabled);
+                Assert.IsTrue(btnManual.Enabled);
+
+                form.ClickToolbarButton("连接");
+
+                Label posLabel = form.FindStatusValueLabel("当前坐标");
+                Label homeLabel = form.FindStatusValueLabel("回零状态");
+                Assert.AreEqual("X=25.00  Y=-10.50", posLabel.Text);
+                Assert.AreEqual("未回零", homeLabel.Text);
+                Assert.IsTrue(btnHome.Enabled);
+                Assert.IsFalse(btnGoZero.Enabled);
+                Assert.IsTrue(btnStop.Enabled);
+
+                btnHome.PerformClick();
+                CollectionAssert.Contains(service.SentCommands, "ENABLE PLC 14");
+                CollectionAssert.Contains(service.SentCommands, "P3000=1");
+
+                btnStop.PerformClick();
+                CollectionAssert.Contains(service.SentCommands, "P3000=0");
+                CollectionAssert.Contains(service.SentCommands, "#1J/ #2J/");
+
+                btnManual.PerformClick();
+                Assert.IsNotNull(form.ActiveJogDebugForm);
+                Assert.IsFalse(form.ActiveJogDebugForm.IsDisposed);
+
+                service.VariableResponses["M145 M245"] = "1 1";
+                service.VariableResponses["I122 I222"] = "15 12";
+                form.ClickToolbarButton("断开");
+                form.ClickToolbarButton("连接");
+                Assert.AreEqual("已回零", homeLabel.Text);
+                Assert.IsFalse(btnHome.Enabled);
+                Assert.IsTrue(btnGoZero.Enabled);
+                Assert.IsTrue(btnStop.Enabled);
+
+                service.SentCommands.Clear();
+                btnGoZero.PerformClick();
+                CollectionAssert.Contains(service.SentCommands, "I122=30 I222=30");
+                CollectionAssert.Contains(service.SentCommands, "#1J=0 #2J=0");
+
+                service.VariableResponses["#1P #2P"] = "10 -20";
+                form.ClickToolbarButton("断开");
+                CollectionAssert.Contains(service.SentCommands, "I122=15 I222=12");
+                form.ClickToolbarButton("连接");
+                Assert.IsFalse(btnGoZero.Enabled);
+            }
+        }
+
+        private static Button FindButton(Control root, string text)
+        {
+            foreach (Control child in root.Controls)
+            {
+                Button btn = child as Button;
+                if (btn != null && btn.Text == text)
+                {
+                    return btn;
+                }
+                Button nested = FindButton(child, text);
+                if (nested != null)
+                {
+                    return nested;
+                }
+            }
+            return null;
         }
 
         [TestMethod]
@@ -129,65 +219,6 @@ namespace UpperComputer.Tests.Ui
                 form.ClickMenuItem("自由曲线工具");
                 Assert.AreEqual(ToolMode.Freehand, form.Canvas.Tool);
                 Assert.IsTrue(form.IsToolbarButtonChecked("自由曲线"));
-            }
-        }
-
-        [TestMethod]
-        public void MotionMenuItems_RemainDisabledEvenAfterConnect()
-        {
-            StubConnectedPmacService stub = new StubConnectedPmacService();
-            using (TestMainForm form = new TestMainForm(stub))
-            {
-                IList<ToolStripMenuItem> motionItems = form.GetDropDownMenuItems("运动");
-                Assert.HasCount(4, motionItems);
-                foreach (ToolStripMenuItem item in motionItems)
-                {
-                    Assert.IsFalse(item.Enabled, "Motion menu item should stay disabled before connect: " + item.Text);
-                }
-
-                form.ClickToolbarButton("连接");
-                Assert.IsTrue(stub.IsConnected);
-                Assert.IsFalse(form.IsToolbarButtonEnabled("连接"));
-                Assert.IsTrue(form.IsToolbarButtonEnabled("断开"));
-
-                foreach (ToolStripMenuItem item in motionItems)
-                {
-                    Assert.IsFalse(item.Enabled, "Unimplemented motion menu item must remain disabled after connect: " + item.Text);
-                }
-            }
-        }
-
-        private sealed class StubConnectedPmacService : IPmacService
-        {
-            public bool IsConnected { get; private set; }
-
-            public bool Connect()
-            {
-                IsConnected = true;
-                return true;
-            }
-
-            public void Disconnect()
-            {
-                IsConnected = false;
-            }
-
-            public string SendCommand(string command)
-            {
-                return string.Empty;
-            }
-
-            public string ReadVariable(string variable)
-            {
-                return string.Empty;
-            }
-
-            public MachineStatus GetStatus()
-            {
-                return new MachineStatus
-                {
-                    ConnectionText = IsConnected ? "PcommServer 已连接" : "未连接"
-                };
             }
         }
     }

@@ -62,10 +62,7 @@ namespace UpperComputer.Tests.Helpers
 
         public MachineStatus GetStatus()
         {
-            return new MachineStatus
-            {
-                ConnectionText = IsConnected ? "PcommServer 已连接" : "未连接"
-            };
+            return PmacStageTelemetry.ReadMachineStatus(this);
         }
     }
 }
