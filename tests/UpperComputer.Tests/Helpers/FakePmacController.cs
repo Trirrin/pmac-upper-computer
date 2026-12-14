@@ -9,12 +9,13 @@ namespace UpperComputer.Tests.Helpers
 {
     /// <summary>
     /// Minimal model of PMAC program-buffer entry behind <see cref="FakePmacService"/>: OPEN PROG, statement
-    /// entry while a buffer is open, CLOSE, and LIST PROG.
+    /// entry while a buffer is open, CLOSE, LIST PROG, and the program table read by PmacProgramDirectory.
     /// </summary>
     internal sealed class FakePmacController
     {
         private static readonly Regex OpenProgPattern = new Regex(@"^OPEN PROG (\d+)", RegexOptions.IgnoreCase);
         private static readonly Regex ListProgPattern = new Regex(@"^LIST PROG (\d+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex ReadTablePattern = new Regex(@"^RHX:\$003000,(\d+)$", RegexOptions.IgnoreCase);
 
         private readonly Dictionary<int, List<string>> _programs = new Dictionary<int, List<string>>();
         private List<string> _entry;
@@ -76,6 +77,12 @@ namespace UpperComputer.Tests.Helpers
                 return string.Empty;
             }
 
+            Match table = ReadTablePattern.Match(command);
+            if (table.Success)
+            {
+                return ProgramTable(int.Parse(table.Groups[1].Value, CultureInfo.InvariantCulture));
+            }
+
             Match list = ListProgPattern.Match(command);
             if (!list.Success)
             {
@@ -94,6 +101,29 @@ namespace UpperComputer.Tests.Helpers
             }
             string listed = string.Join("\r\n", lines.ToArray());
             return ListingTransform != null ? ListingTransform(listed) : listed;
+        }
+
+        private string ProgramTable(int count)
+        {
+            List<int> stored = new List<int>();
+            foreach (KeyValuePair<int, List<string>> program in _programs)
+            {
+                if (program.Value.Count > 0)
+                {
+                    stored.Add(program.Key);
+                }
+            }
+
+            StringBuilder table = new StringBuilder();
+            for (int i = 0; i < count; i++)
+            {
+                if (i > 0)
+                {
+                    table.Append(i % 8 == 0 ? "\r\n" : " ");
+                }
+                table.Append(i < stored.Count ? stored[i].ToString("X6", CultureInfo.InvariantCulture) : "FFFFFF");
+            }
+            return table.ToString();
         }
     }
 

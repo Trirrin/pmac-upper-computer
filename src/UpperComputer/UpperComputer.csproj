@@ -132,6 +132,7 @@
     <Compile Include="Services\PathPlanning\IMotionProgramEmitter.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramText.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramInstaller.cs" />
+    <Compile Include="Services\PathPlanning\PmacProgramDirectory.cs" />
     <Compile Include="Services\PathPlanning\TrajectoryTracker.cs" />
     <Compile Include="Services\PathPlanning\IMotionExecutor.cs" />
     <Compile Include="Services\PathPlanning\IStreamingPathPlanner.cs" />

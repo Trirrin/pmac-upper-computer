@@ -16,6 +16,9 @@ namespace UpperComputer.Ui
     public sealed class PathPlanningForm : Form
     {
         private const int AutoReplanShapeThreshold = 500;
+        private const int DefaultProgramNumber = 10;
+        private const int MaximumProgramNumber = 9999;
+        private const int OfferedSlotCount = 32;
         private static readonly Color ErrorRed = Color.FromArgb(175, 45, 45);
 
         private readonly Func<IReadOnlyList<GeoShape>> _shapesProvider;
@@ -28,6 +31,7 @@ namespace UpperComputer.Ui
         private readonly Timer _playbackTimer;
         private readonly Timer _machineTimer;
         private readonly ToolTip _machineToolTip;
+        private readonly ToolTip _slotToolTip;
         private readonly Func<string, bool> _confirmOverwrite;
 
         private StageBounds _activeBounds = StageBounds.DefaultSoftLimits;
@@ -37,6 +41,7 @@ namespace UpperComputer.Ui
         private int _suppressReplanDepth;
         private bool _planStale;
         private bool _machineWasActive;
+        private int _programNumber = DefaultProgramNumber;
 
         // Left parameter controls
         private ComboBox _cmbMode;
@@ -61,7 +66,7 @@ namespace UpperComputer.Ui
         private NumericUpDown _numStrategyParam;
         private CheckBox _chkPreComp;
         private CheckBox _chkGather;
-        private NumericUpDown _numProgNumber;
+        private ComboBox _cmbProgNumber;
 
         private Button _btnReplan;
         private Button _btnCompare;
@@ -111,6 +116,24 @@ namespace UpperComputer.Ui
             }
         }
 
+        /// <summary>Lists as the bare number, so choosing an entry puts that number into the edit box.</summary>
+        internal sealed class ProgramSlotItem
+        {
+            public int Number { get; }
+            public string Status { get; }
+
+            public ProgramSlotItem(int number, string status)
+            {
+                Number = number;
+                Status = status;
+            }
+
+            public override string ToString()
+            {
+                return Number.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
         public PathPlanningForm(
             Func<IReadOnlyList<GeoShape>> shapesProvider,
             IPmacService service,
@@ -139,6 +162,7 @@ namespace UpperComputer.Ui
             _machineTimer = new Timer { Interval = PmacMotionExecutor.PollIntervalMs };
             _machineTimer.Tick += delegate { _machine.Poll(); };
             _machineToolTip = new ToolTip();
+            _slotToolTip = new ToolTip();
             _machine = new PmacMotionExecutor(service);
             _machine.ProgressChanged += Executor_ProgressChanged;
             _machine.Completed += Machine_Completed;
@@ -149,6 +173,7 @@ namespace UpperComputer.Ui
                 BuildLayout();
                 PopulateRegistries();
                 RefreshSoftLimits();
+                RefreshProgramSlots();
                 UpdateMappingControlStates();
                 UpdateStrategyParamControl();
             }
@@ -204,6 +229,8 @@ namespace UpperComputer.Ui
         internal TabControl Tabs { get { return _tabs; } }
         internal Label CodeStatusLabel { get { return _lblCodeStatus; } }
         internal NumericUpDown StrategyParamInput { get { return _numStrategyParam; } }
+        internal ComboBox ProgramSlotCombo { get { return _cmbProgNumber; } }
+        internal int ProgramNumber { get { return _programNumber; } }
 
         public void OnConnectionChanged()
         {
@@ -489,8 +516,31 @@ namespace UpperComputer.Ui
 
             py += 26;
             grpPlan.Controls.Add(MakeLabel("程序号 PROG:", 10, py + 3));
-            _numProgNumber = MakeNumeric(108, py, 66, 1m, 9999m, 10m, 0, 1m);
-            grpPlan.Controls.Add(_numProgNumber);
+            _cmbProgNumber = new ComboBox
+            {
+                Location = new Point(108, py),
+                Width = 132,
+                DropDownStyle = ComboBoxStyle.DropDown,
+                DrawMode = DrawMode.OwnerDrawFixed,
+                MaxDropDownItems = 12,
+                // An integral-height list under visual styles grows to 30 rows on a 150 % display, ignoring
+                // MaxDropDownItems.
+                IntegralHeight = false,
+                Text = DefaultProgramNumber.ToString(CultureInfo.InvariantCulture)
+            };
+            _cmbProgNumber.DropDown += delegate { RefreshProgramSlots(); };
+            _cmbProgNumber.TextChanged += delegate { ApplyProgramNumberText(false); };
+            _cmbProgNumber.Leave += delegate { CommitProgramNumber(); };
+            _cmbProgNumber.KeyDown += delegate (object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    CommitProgramNumber();
+                    e.SuppressKeyPress = true;
+                }
+            };
+            _cmbProgNumber.DrawItem += DrawProgramSlotItem;
+            grpPlan.Controls.Add(_cmbProgNumber);
 
             int btnY = 552;
             _btnReplan = new Button { Text = "重新规划", Location = new Point(8, btnY), Size = new Size(150, 28) };
@@ -901,6 +951,103 @@ namespace UpperComputer.Ui
             }
         }
 
+        private void RefreshProgramSlots()
+        {
+            ProgramDirectory directory = PmacProgramDirectory.Read(_service);
+            HashSet<int> stored = directory.IsRead ? new HashSet<int>(directory.StoredPrograms) : null;
+            bool connected = _service != null && _service.IsConnected;
+            string unknownStatus = connected ? "未知" : string.Empty;
+
+            SortedSet<int> listed = new SortedSet<int>();
+            for (int number = 1; number <= OfferedSlotCount; number++)
+            {
+                listed.Add(number);
+            }
+            if (stored != null)
+            {
+                listed.UnionWith(stored);
+            }
+            listed.Add(_programNumber);
+
+            string typed = _cmbProgNumber.Text;
+            _suppressReplanDepth++;
+            try
+            {
+                _cmbProgNumber.BeginUpdate();
+                _cmbProgNumber.Items.Clear();
+                foreach (int number in listed)
+                {
+                    string status = stored == null ? unknownStatus : stored.Contains(number) ? "占用" : "空";
+                    _cmbProgNumber.Items.Add(new ProgramSlotItem(number, status));
+                }
+
+                // Clearing the list empties the edit box as well.
+                _cmbProgNumber.Text = typed;
+                _cmbProgNumber.EndUpdate();
+            }
+            finally
+            {
+                _suppressReplanDepth--;
+            }
+
+            _slotToolTip.SetToolTip(_cmbProgNumber, connected && !directory.IsRead ? directory.Error : string.Empty);
+        }
+
+        private void ApplyProgramNumberText(bool commit)
+        {
+            int number;
+            bool parsed = int.TryParse(
+                _cmbProgNumber.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
+            if (!parsed)
+            {
+                number = _programNumber;
+            }
+            else if (number < 1 || number > MaximumProgramNumber)
+            {
+                if (!commit)
+                {
+                    return;
+                }
+                number = Math.Max(1, Math.Min(MaximumProgramNumber, number));
+            }
+
+            if (number != _programNumber)
+            {
+                _programNumber = number;
+                if (_suppressReplanDepth == 0)
+                {
+                    Replan();
+                }
+            }
+
+            string text = number.ToString(CultureInfo.InvariantCulture);
+            if (commit && _cmbProgNumber.Text != text)
+            {
+                _cmbProgNumber.Text = text;
+            }
+        }
+
+        internal void CommitProgramNumber()
+        {
+            ApplyProgramNumberText(true);
+        }
+
+        private void DrawProgramSlotItem(object sender, DrawItemEventArgs e)
+        {
+            e.DrawBackground();
+            ProgramSlotItem slot = e.Index >= 0 ? _cmbProgNumber.Items[e.Index] as ProgramSlotItem : null;
+            if (slot != null)
+            {
+                TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+                Rectangle number = new Rectangle(e.Bounds.X + 6, e.Bounds.Y, 50, e.Bounds.Height);
+                Rectangle status = new Rectangle(number.Right, e.Bounds.Y, e.Bounds.Width - number.Width - 6, e.Bounds.Height);
+                TextRenderer.DrawText(e.Graphics, slot.Number.ToString(CultureInfo.InvariantCulture), e.Font, number, e.ForeColor, flags);
+                TextRenderer.DrawText(e.Graphics, slot.Status, e.Font, status, e.ForeColor, flags);
+            }
+            e.DrawFocusRectangle();
+        }
+
         private PathPlanningOptions ReadOptionsFromUi()
         {
             string stratId = GetSelectedStrategyId();
@@ -927,7 +1074,7 @@ namespace UpperComputer.Ui
                 EnableSplinePreCompensation = _chkPreComp.Checked,
                 Emit = new PmacEmitOptions
                 {
-                    ProgramNumber = (int)_numProgNumber.Value,
+                    ProgramNumber = _programNumber,
                     CoordinateSystem = 1,
                     EmitSetupHeader = true,
                     EmitGatherCommands = _chkGather.Checked
@@ -1326,7 +1473,7 @@ namespace UpperComputer.Ui
             {
                 dlg.Title = "导出 Turbo PMAC 运动程序";
                 dlg.Filter = "PMAC 运动程序|*.pmc|所有文件|*.*";
-                dlg.FileName = string.Format("prog{0}_{1}.pmc", (int)_numProgNumber.Value, _currentPlan.StrategyId);
+                dlg.FileName = string.Format("prog{0}_{1}.pmc", _programNumber, _currentPlan.StrategyId);
                 if (dlg.ShowDialog(this) != DialogResult.OK)
                 {
                     return;
@@ -1411,6 +1558,7 @@ namespace UpperComputer.Ui
                 _playbackTimer.Dispose();
                 _machineTimer.Dispose();
                 _machineToolTip.Dispose();
+                _slotToolTip.Dispose();
             }
             base.Dispose(disposing);
         }
