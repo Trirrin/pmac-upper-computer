@@ -50,6 +50,9 @@ namespace UpperComputer.Ui
         private ToolStripMenuItem debugToolStripMenuItem;
         private ToolStripMenuItem jogDebugToolStripMenuItem;
 
+        private ToolStripMenuItem pathToolStripMenuItem;
+        private ToolStripMenuItem pathPlanningToolStripMenuItem;
+
         private ToolStrip toolStrip1;
         private ToolStripButton btnSelect;
         private ToolStripButton btnLine;
@@ -69,6 +72,7 @@ namespace UpperComputer.Ui
         private ToolStripButton btnDisconnect;
         private ToolStripButton btnOpen;
         private ToolStripButton btnSave;
+        private ToolStripButton btnPathPlan;
 
         private CanvasPanel canvasPanel1;
         private CoordinateInputPanel inputPanel1;
@@ -141,6 +145,8 @@ namespace UpperComputer.Ui
             this.stopToolStripMenuItem = new ToolStripMenuItem();
             this.debugToolStripMenuItem = new ToolStripMenuItem();
             this.jogDebugToolStripMenuItem = new ToolStripMenuItem();
+            this.pathToolStripMenuItem = new ToolStripMenuItem();
+            this.pathPlanningToolStripMenuItem = new ToolStripMenuItem();
             this.toolStrip1 = new ToolStrip();
             this.btnSelect = new ToolStripButton();
             this.btnLine = new ToolStripButton();
@@ -160,6 +166,7 @@ namespace UpperComputer.Ui
             this.btnDisconnect = new ToolStripButton();
             this.btnOpen = new ToolStripButton();
             this.btnSave = new ToolStripButton();
+            this.btnPathPlan = new ToolStripButton();
             this.canvasPanel1 = new CanvasPanel();
             this.inputPanel1 = new CoordinateInputPanel();
             this.grpInfo = new GroupBox();
@@ -185,7 +192,8 @@ namespace UpperComputer.Ui
                 this.editToolStripMenuItem,
                 this.viewToolStripMenuItem,
                 this.motionToolStripMenuItem,
-                this.debugToolStripMenuItem
+                this.debugToolStripMenuItem,
+                this.pathToolStripMenuItem
             });
             this.menuStrip1.Location = new Point(0, 0);
             this.menuStrip1.Size = new Size(1180, 25);
@@ -344,6 +352,16 @@ namespace UpperComputer.Ui
             this.jogDebugToolStripMenuItem.Text = "手动点动调试…";
             this.jogDebugToolStripMenuItem.Click += new System.EventHandler(this.jogDebugToolStripMenuItem_Click);
 
+            // 路径
+            this.pathToolStripMenuItem.Text = "路径";
+            this.pathToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
+            {
+                this.pathPlanningToolStripMenuItem
+            });
+            this.pathPlanningToolStripMenuItem.Text = "路径规划与仿真…";
+            this.pathPlanningToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.P;
+            this.pathPlanningToolStripMenuItem.Click += new System.EventHandler(this.pathPlanningToolStripMenuItem_Click);
+
             // 工具条
             this.toolStrip1.Dock = DockStyle.Left;
             this.toolStrip1.GripStyle = ToolStripGripStyle.Hidden;
@@ -367,7 +385,8 @@ namespace UpperComputer.Ui
                 this.btnConnect,
                 this.btnDisconnect,
                 this.btnOpen,
-                this.btnSave
+                this.btnSave,
+                this.btnPathPlan
             });
             this.btnSelect.Text = "选择";
             this.btnSelect.Tag = "Select";
@@ -434,6 +453,9 @@ namespace UpperComputer.Ui
             this.btnSave.Text = "保存";
             this.btnSave.DisplayStyle = ToolStripItemDisplayStyle.Text;
             this.btnSave.Click += new System.EventHandler(this.btnSave_Click);
+            this.btnPathPlan.Text = "路径规划";
+            this.btnPathPlan.DisplayStyle = ToolStripItemDisplayStyle.Text;
+            this.btnPathPlan.Click += new System.EventHandler(this.pathPlanningToolStripMenuItem_Click);
 
             // 画布
             this.canvasPanel1.Dock = DockStyle.Fill;

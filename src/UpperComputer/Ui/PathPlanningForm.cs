@@ -1,0 +1,1240 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+using UpperComputer.Models;
+using UpperComputer.Models.PathPlanning;
+using UpperComputer.Services;
+using UpperComputer.Services.PathPlanning;
+
+namespace UpperComputer.Ui
+{
+    /// <summary>Modeless path-planning, multi-strategy comparison, simulation, and ASCII .pmc export workbench.</summary>
+    public sealed class PathPlanningForm : Form
+    {
+        private const int AutoReplanShapeThreshold = 500;
+        private static readonly Color ErrorRed = Color.FromArgb(175, 45, 45);
+
+        private readonly Func<IReadOnlyList<GeoShape>> _shapesProvider;
+        private readonly IPmacService _service;
+        private readonly CanvasPanel _canvas;
+        private readonly PathPlanningPipeline _pipeline;
+        private readonly PmacProgramEmitter _emitter = new PmacProgramEmitter();
+        private readonly SimulatedMotionExecutor _executor = new SimulatedMotionExecutor();
+        private readonly Timer _playbackTimer;
+
+        private StageBounds _activeBounds = StageBounds.DefaultSoftLimits;
+        private MotionPlan _currentPlan;
+        private ProgramEmitResult _currentEmit;
+        private IReadOnlyList<StrategyComparisonRow> _comparisonRows = new StrategyComparisonRow[0];
+        private int _suppressReplanDepth;
+        private bool _planStale;
+
+        // Left parameter controls
+        private ComboBox _cmbMode;
+        private CheckBox _chkInvertY;
+        private NumericUpDown _numMargin;
+        private NumericUpDown _numScale;
+        private NumericUpDown _numRotation;
+        private NumericUpDown _numOffsetX;
+        private NumericUpDown _numOffsetY;
+        private Label _lblBoundsSummary;
+
+        private NumericUpDown _numChainTol;
+        private ComboBox _cmbSequencer;
+        private ComboBox _cmbStrategy;
+        private NumericUpDown _numFeed;
+        private NumericUpDown _numAccel;
+        private NumericUpDown _numTa;
+        private NumericUpDown _numTs;
+        private NumericUpDown _numCornerAngle;
+        private Label _lblStrategyParam;
+        private NumericUpDown _numStrategyParam;
+        private CheckBox _chkPreComp;
+        private CheckBox _chkGather;
+        private NumericUpDown _numProgNumber;
+
+        private Button _btnReplan;
+        private Button _btnCompare;
+        private Button _btnExportPmc;
+        private Button _btnExportCsv;
+
+        // Right tab controls
+        private TabControl _tabs;
+        private PathViewportControl _viewport;
+        private Button _btnPlayPause;
+        private Button _btnResetPlay;
+        private TrackBar _trkTimeline;
+        private ComboBox _cmbSpeedMult;
+        private Label _lblPlayReadout;
+        private ComboBox _cmbChartMode;
+        private ProfileChartControl _chart;
+
+        private CheckBox _chkOverlaySelected;
+        private DataGridView _gridCompare;
+
+        private Button _btnCopyCode;
+        private Label _lblCodeStatus;
+        private TextBox _txtCode;
+
+        // Bottom status strip
+        private Label _lblStatusSummary;
+        private Label _lblBoundsStatus;
+
+        private sealed class KeyValueItem
+        {
+            public string Key { get; }
+            public string Label { get; }
+
+            public KeyValueItem(string key, string label)
+            {
+                Key = key;
+                Label = label;
+            }
+
+            public override string ToString()
+            {
+                return Label;
+            }
+        }
+
+        public PathPlanningForm(
+            Func<IReadOnlyList<GeoShape>> shapesProvider,
+            IPmacService service,
+            CanvasPanel canvas = null,
+            PathPlanningPipeline pipeline = null)
+        {
+            if (shapesProvider == null) throw new ArgumentNullException("shapesProvider");
+
+            _shapesProvider = shapesProvider;
+            _service = service;
+            _canvas = canvas;
+            _pipeline = pipeline ?? PathPlanningPipeline.CreateDefault();
+
+            Text = "路径规划与仿真 - XY 工作台";
+            Font = new Font("微软雅黑", 9f);
+            ClientSize = new Size(1100, 680);
+            MinimumSize = new Size(880, 560);
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+
+            _playbackTimer = new Timer { Interval = 33 };
+            _playbackTimer.Tick += PlaybackTimer_Tick;
+
+            _suppressReplanDepth++;
+            try
+            {
+                BuildLayout();
+                PopulateRegistries();
+                RefreshSoftLimits();
+                UpdateMappingControlStates();
+                UpdateStrategyParamControl();
+            }
+            finally
+            {
+                _suppressReplanDepth--;
+            }
+
+            _executor.ProgressChanged += Executor_ProgressChanged;
+            _executor.Completed += Executor_Completed;
+
+            if (_canvas != null)
+            {
+                _canvas.ShapesChanged += Canvas_ShapesChanged;
+            }
+
+            Replan();
+        }
+
+        // Internal accessors for headless WinForms unit tests.
+        internal MotionPlan CurrentPlan { get { return _currentPlan; } }
+        internal IReadOnlyList<StrategyComparisonRow> ComparisonRows { get { return _comparisonRows; } }
+        internal PathViewportControl Viewport { get { return _viewport; } }
+        internal ProfileChartControl ProfileChart { get { return _chart; } }
+        internal Button ExportPmcButton { get { return _btnExportPmc; } }
+        internal ComboBox ModeCombo { get { return _cmbMode; } }
+        internal ComboBox StrategyCombo { get { return _cmbStrategy; } }
+        internal CheckBox PreCompCheckBox { get { return _chkPreComp; } }
+        internal NumericUpDown OffsetXInput { get { return _numOffsetX; } }
+        internal TextBox CodeTextBox { get { return _txtCode; } }
+        internal DataGridView ComparisonGrid { get { return _gridCompare; } }
+        internal TabControl Tabs { get { return _tabs; } }
+        internal Label CodeStatusLabel { get { return _lblCodeStatus; } }
+        internal NumericUpDown StrategyParamInput { get { return _numStrategyParam; } }
+
+        public void OnConnectionChanged()
+        {
+            RefreshSoftLimits();
+            Replan();
+        }
+
+        public void Replan()
+        {
+            _planStale = false;
+            StopPlaybackTimer();
+
+            IReadOnlyList<GeoShape> shapes = _shapesProvider() ?? new GeoShape[0];
+            PathPlanningOptions options = ReadOptionsFromUi();
+
+            _currentPlan = _pipeline.Plan(shapes, _activeBounds, options);
+            _currentEmit = _emitter.Emit(_currentPlan, options.Emit);
+
+            _executor.Load(_currentPlan);
+            _viewport.SoftLimits = _activeBounds;
+            _viewport.Plan = _currentPlan;
+            _viewport.CurrentSample = _executor.GetCurrentSample();
+
+            _chart.Plan = _currentPlan;
+            _chart.CurrentTimeMs = 0.0;
+
+            SyncTimelineControls(0.0, _executor.TotalTimeMs);
+            UpdateCodePreview();
+            UpdateStatusBar();
+            UpdatePlayButtonText();
+        }
+
+        public void RunStrategyComparison()
+        {
+            IReadOnlyList<GeoShape> shapes = _shapesProvider() ?? new GeoShape[0];
+            PathPlanningOptions options = ReadOptionsFromUi();
+            _comparisonRows = _pipeline.CompareStrategies(shapes, _activeBounds, options);
+            PopulateComparisonGrid();
+            _tabs.SelectedIndex = 1;
+        }
+
+        private void BuildLayout()
+        {
+            Panel bottomStatus = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 28,
+                BackColor = SystemColors.Control,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            _lblStatusSummary = new Label
+            {
+                AutoSize = true,
+                Location = new Point(10, 6),
+                Font = new Font("Consolas", 8.5f),
+                ForeColor = SystemColors.ControlText
+            };
+
+            _lblBoundsStatus = new Label
+            {
+                AutoSize = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Location = new Point(780, 6),
+                Font = new Font("微软雅黑", 8.5f)
+            };
+
+            bottomStatus.Controls.Add(_lblStatusSummary);
+            bottomStatus.Controls.Add(_lblBoundsStatus);
+            bottomStatus.Resize += delegate
+            {
+                _lblBoundsStatus.Left = Math.Max(_lblStatusSummary.Right + 16, bottomStatus.ClientSize.Width - _lblBoundsStatus.Width - 12);
+            };
+
+            Panel leftPanel = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = 344,
+                AutoScroll = true,
+                Padding = new Padding(8, 8, 8, 8),
+                BackColor = SystemColors.Control
+            };
+
+            BuildLeftControls(leftPanel);
+
+            Panel rightPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(4, 8, 8, 6),
+                BackColor = SystemColors.Control
+            };
+
+            _tabs = new TabControl { Dock = DockStyle.Fill };
+            TabPage tabSim = new TabPage("工作台仿真");
+            TabPage tabCompare = new TabPage("策略对比");
+            TabPage tabCode = new TabPage("PMAC 代码");
+
+            BuildSimulationTab(tabSim);
+            BuildComparisonTab(tabCompare);
+            BuildCodeTab(tabCode);
+
+            _tabs.TabPages.Add(tabSim);
+            _tabs.TabPages.Add(tabCompare);
+            _tabs.TabPages.Add(tabCode);
+            rightPanel.Controls.Add(_tabs);
+
+            Controls.Add(rightPanel);
+            Controls.Add(leftPanel);
+            Controls.Add(bottomStatus);
+        }
+
+        private void BuildLeftControls(Panel leftPanel)
+        {
+            GroupBox grpMapping = new GroupBox
+            {
+                Text = "坐标映射",
+                Location = new Point(8, 6),
+                Size = new Size(312, 194)
+            };
+
+            int y = 22;
+            grpMapping.Controls.Add(MakeLabel("模式:", 10, y + 3));
+            _cmbMode = new ComboBox
+            {
+                Location = new Point(62, y),
+                Width = 238,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _cmbMode.Items.Add(new KeyValueItem(WorkspaceMappingMode.FitPreserveScale.ToString(), "1:1 居中（超界自动缩放）"));
+            _cmbMode.Items.Add(new KeyValueItem(WorkspaceMappingMode.FitFillWorkspace.ToString(), "等比铺满安全区"));
+            _cmbMode.Items.Add(new KeyValueItem(WorkspaceMappingMode.AnchorToMachineOrigin.ToString(), "原点对齐 (1:1)"));
+            _cmbMode.Items.Add(new KeyValueItem(WorkspaceMappingMode.Manual.ToString(), "手动参数"));
+            _cmbMode.SelectedIndex = 0;
+            _cmbMode.SelectedIndexChanged += delegate
+            {
+                UpdateMappingControlStates();
+                if (_suppressReplanDepth == 0) Replan();
+            };
+            grpMapping.Controls.Add(_cmbMode);
+
+            y += 28;
+            _chkInvertY = new CheckBox
+            {
+                Text = "Y 轴翻转（匹配 #2+ 朝下）",
+                Location = new Point(10, y),
+                AutoSize = true,
+                Checked = true
+            };
+            _chkInvertY.CheckedChanged += delegate { if (_suppressReplanDepth == 0) Replan(); };
+            grpMapping.Controls.Add(_chkInvertY);
+
+            y += 25;
+            grpMapping.Controls.Add(MakeLabel("安全边距(mm):", 10, y + 3));
+            _numMargin = MakeNumeric(108, y, 64, 0m, 80m, 5.0m, 1, 1m);
+            grpMapping.Controls.Add(_numMargin);
+
+            y += 28;
+            grpMapping.Controls.Add(MakeLabel("缩放:", 10, y + 3));
+            _numScale = MakeNumeric(52, y, 66, 0.05m, 10m, 1.00m, 2, 0.1m);
+            grpMapping.Controls.Add(_numScale);
+
+            grpMapping.Controls.Add(MakeLabel("旋转(°):", 132, y + 3));
+            _numRotation = MakeNumeric(190, y, 74, -360m, 360m, 0.0m, 1, 15m);
+            grpMapping.Controls.Add(_numRotation);
+
+            y += 28;
+            grpMapping.Controls.Add(MakeLabel("偏移 X:", 10, y + 3));
+            _numOffsetX = MakeNumeric(60, y, 68, -500m, 500m, 0.0m, 1, 5m);
+            grpMapping.Controls.Add(_numOffsetX);
+
+            grpMapping.Controls.Add(MakeLabel("偏移 Y:", 138, y + 3));
+            _numOffsetY = MakeNumeric(190, y, 74, -500m, 500m, 0.0m, 1, 5m);
+            grpMapping.Controls.Add(_numOffsetY);
+
+            y += 30;
+            _lblBoundsSummary = new Label
+            {
+                Location = new Point(10, y),
+                Size = new Size(292, 20),
+                Font = new Font("Consolas", 8f),
+                ForeColor = SystemColors.GrayText
+            };
+            grpMapping.Controls.Add(_lblBoundsSummary);
+
+            GroupBox grpPlan = new GroupBox
+            {
+                Text = "路径排程与插补",
+                Location = new Point(8, 208),
+                Size = new Size(312, 336)
+            };
+
+            int py = 22;
+            grpPlan.Controls.Add(MakeLabel("串联容差(mm):", 10, py + 3));
+            _numChainTol = MakeNumeric(108, py, 66, 0m, 5m, 0.05m, 2, 0.05m);
+            grpPlan.Controls.Add(_numChainTol);
+
+            py += 28;
+            grpPlan.Controls.Add(MakeLabel("排序:", 10, py + 3));
+            _cmbSequencer = new ComboBox
+            {
+                Location = new Point(56, py),
+                Width = 244,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _cmbSequencer.SelectedIndexChanged += delegate { if (_suppressReplanDepth == 0) Replan(); };
+            grpPlan.Controls.Add(_cmbSequencer);
+
+            py += 28;
+            grpPlan.Controls.Add(MakeLabel("策略:", 10, py + 3));
+            _cmbStrategy = new ComboBox
+            {
+                Location = new Point(56, py),
+                Width = 244,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _cmbStrategy.SelectedIndexChanged += delegate
+            {
+                UpdateStrategyParamControl();
+                if (_suppressReplanDepth == 0) Replan();
+            };
+            grpPlan.Controls.Add(_cmbStrategy);
+
+            py += 28;
+            grpPlan.Controls.Add(MakeLabel("进给 F(mm/s):", 10, py + 3));
+            _numFeed = MakeNumeric(108, py, 66, 0.5m, 50m, 25.0m, 1, 5m);
+            grpPlan.Controls.Add(_numFeed);
+
+            py += 28;
+            grpPlan.Controls.Add(MakeLabel("加速度(mm/s²):", 10, py + 3));
+            _numAccel = MakeNumeric(108, py, 66, 5m, 2000m, 200m, 0, 50m);
+            grpPlan.Controls.Add(_numAccel);
+
+            py += 28;
+            grpPlan.Controls.Add(MakeLabel("TA(ms):", 10, py + 3));
+            _numTa = MakeNumeric(64, py, 62, 5m, 2000m, 100m, 0, 10m);
+            grpPlan.Controls.Add(_numTa);
+
+            grpPlan.Controls.Add(MakeLabel("TS(ms):", 138, py + 3));
+            _numTs = MakeNumeric(192, py, 72, 0m, 1000m, 50m, 0, 10m);
+            grpPlan.Controls.Add(_numTs);
+
+            py += 28;
+            grpPlan.Controls.Add(MakeLabel("尖角停顿(°):", 10, py + 3));
+            _numCornerAngle = MakeNumeric(108, py, 66, 0m, 180m, 30.0m, 1, 5m);
+            grpPlan.Controls.Add(_numCornerAngle);
+
+            py += 28;
+            _lblStrategyParam = MakeLabel("I5113(ms):", 10, py + 3);
+            _lblStrategyParam.Size = new Size(96, 18);
+            _lblStrategyParam.AutoSize = false;
+            _numStrategyParam = MakeNumeric(108, py, 74, 1m, 500m, 10m, 2, 1m);
+            grpPlan.Controls.Add(_lblStrategyParam);
+            grpPlan.Controls.Add(_numStrategyParam);
+
+            py += 28;
+            _chkPreComp = new CheckBox
+            {
+                Text = "5点样条预补偿",
+                Location = new Point(10, py),
+                AutoSize = true
+            };
+            _chkPreComp.CheckedChanged += delegate { if (_suppressReplanDepth == 0) Replan(); };
+            grpPlan.Controls.Add(_chkPreComp);
+
+            py += 24;
+            _chkGather = new CheckBox
+            {
+                Text = "导出含 GATHER 采集指令",
+                Location = new Point(10, py),
+                AutoSize = true
+            };
+            _chkGather.CheckedChanged += delegate { if (_suppressReplanDepth == 0) UpdateCodePreview(); };
+            grpPlan.Controls.Add(_chkGather);
+
+            py += 26;
+            grpPlan.Controls.Add(MakeLabel("程序号 PROG:", 10, py + 3));
+            _numProgNumber = MakeNumeric(108, py, 66, 1m, 9999m, 10m, 0, 1m);
+            grpPlan.Controls.Add(_numProgNumber);
+
+            int btnY = 552;
+            _btnReplan = new Button { Text = "重新规划", Location = new Point(8, btnY), Size = new Size(150, 28) };
+            _btnReplan.Click += delegate { Replan(); };
+
+            _btnCompare = new Button { Text = "多策略对比", Location = new Point(166, btnY), Size = new Size(154, 28) };
+            _btnCompare.Click += delegate { RunStrategyComparison(); };
+
+            _btnExportPmc = new Button { Text = "导出 .pmc…", Location = new Point(8, btnY + 34), Size = new Size(150, 28) };
+            _btnExportPmc.Click += BtnExportPmc_Click;
+
+            _btnExportCsv = new Button { Text = "导出 CSV…", Location = new Point(166, btnY + 34), Size = new Size(154, 28) };
+            _btnExportCsv.Click += BtnExportCsv_Click;
+
+            leftPanel.Controls.Add(grpMapping);
+            leftPanel.Controls.Add(grpPlan);
+            leftPanel.Controls.Add(_btnReplan);
+            leftPanel.Controls.Add(_btnCompare);
+            leftPanel.Controls.Add(_btnExportPmc);
+            leftPanel.Controls.Add(_btnExportCsv);
+        }
+
+        private void BuildSimulationTab(TabPage tab)
+        {
+            tab.BackColor = SystemColors.Control;
+            tab.Padding = new Padding(4);
+
+            Panel chartPanel = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 136,
+                Padding = new Padding(0, 4, 0, 0)
+            };
+
+            Panel chartHeader = new Panel { Dock = DockStyle.Top, Height = 24 };
+            chartHeader.Controls.Add(MakeLabel("曲线:", 2, 4));
+            _cmbChartMode = new ComboBox
+            {
+                Location = new Point(42, 0),
+                Width = 128,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            _cmbChartMode.Items.Add("速度曲线 v(t)");
+            _cmbChartMode.Items.Add("轮廓误差 e(t)");
+            _cmbChartMode.SelectedIndex = 0;
+            _cmbChartMode.SelectedIndexChanged += delegate
+            {
+                _chart.Mode = _cmbChartMode.SelectedIndex == 0 ? ProfileChartMode.Speed : ProfileChartMode.ContourError;
+            };
+            chartHeader.Controls.Add(_cmbChartMode);
+
+            _chart = new ProfileChartControl { Dock = DockStyle.Fill };
+            chartPanel.Controls.Add(_chart);
+            chartPanel.Controls.Add(chartHeader);
+
+            Panel playbackBar = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 36,
+                Padding = new Padding(0, 4, 0, 2)
+            };
+
+            _btnPlayPause = new Button { Text = "播放", Location = new Point(0, 4), Size = new Size(56, 26) };
+            _btnPlayPause.Click += BtnPlayPause_Click;
+
+            _btnResetPlay = new Button { Text = "重置", Location = new Point(60, 4), Size = new Size(56, 26) };
+            _btnResetPlay.Click += delegate
+            {
+                StopPlaybackTimer();
+                _executor.Stop();
+                _executor.SeekToTimeMs(0.0);
+                UpdatePlayButtonText();
+            };
+
+            _trkTimeline = new TrackBar
+            {
+                Location = new Point(122, 3),
+                Size = new Size(250, 28),
+                Minimum = 0,
+                Maximum = 1000,
+                TickStyle = TickStyle.None,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            _trkTimeline.Scroll += delegate
+            {
+                if (_executor.TotalTimeMs > 0)
+                {
+                    double t = _executor.TotalTimeMs * _trkTimeline.Value / _trkTimeline.Maximum;
+                    _executor.SeekToTimeMs(t);
+                }
+            };
+
+            Label lblMult = new Label
+            {
+                Text = "倍率:",
+                AutoSize = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+
+            _cmbSpeedMult = new ComboBox
+            {
+                Width = 60,
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            _cmbSpeedMult.Items.AddRange(new object[] { "0.25x", "0.5x", "1x", "2x", "5x", "10x" });
+            _cmbSpeedMult.SelectedIndex = 2;
+            _cmbSpeedMult.SelectedIndexChanged += delegate
+            {
+                string raw = (_cmbSpeedMult.SelectedItem ?? "1x").ToString().Replace("x", string.Empty);
+                double mult;
+                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out mult))
+                {
+                    _executor.PlaybackSpeed = mult;
+                }
+            };
+
+            _lblPlayReadout = new Label
+            {
+                AutoSize = false,
+                Width = 172,
+                Height = 22,
+                Font = new Font("Consolas", 8.5f),
+                TextAlign = ContentAlignment.MiddleRight,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Text = "t=0.00s v=0.0"
+            };
+
+            playbackBar.Controls.Add(_btnPlayPause);
+            playbackBar.Controls.Add(_btnResetPlay);
+            playbackBar.Controls.Add(_trkTimeline);
+            playbackBar.Controls.Add(lblMult);
+            playbackBar.Controls.Add(_cmbSpeedMult);
+            playbackBar.Controls.Add(_lblPlayReadout);
+            playbackBar.Resize += delegate
+            {
+                int w = playbackBar.ClientSize.Width;
+                _lblPlayReadout.Location = new Point(Math.Max(340, w - _lblPlayReadout.Width), 6);
+                _cmbSpeedMult.Location = new Point(_lblPlayReadout.Left - _cmbSpeedMult.Width - 6, 5);
+                lblMult.Location = new Point(_cmbSpeedMult.Left - 36, 9);
+                _trkTimeline.Width = Math.Max(80, lblMult.Left - _trkTimeline.Left - 8);
+            };
+
+            _viewport = new PathViewportControl { Dock = DockStyle.Fill };
+
+            tab.Controls.Add(_viewport);
+            tab.Controls.Add(playbackBar);
+            tab.Controls.Add(chartPanel);
+        }
+
+        private void BuildComparisonTab(TabPage tab)
+        {
+            tab.BackColor = SystemColors.Control;
+            tab.Padding = new Padding(6);
+
+            Panel topBar = new Panel { Dock = DockStyle.Top, Height = 28 };
+            _chkOverlaySelected = new CheckBox
+            {
+                Text = "在工作台仿真视图叠加选中策略轨迹（虚线）",
+                Location = new Point(2, 4),
+                AutoSize = true,
+                Checked = true
+            };
+            _chkOverlaySelected.CheckedChanged += delegate { UpdateComparisonOverlay(); };
+            topBar.Controls.Add(_chkOverlaySelected);
+
+            _gridCompare = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                MultiSelect = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                RowHeadersVisible = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+
+            _gridCompare.Columns.Add("Strategy", "插补策略");
+            _gridCompare.Columns.Add("Blocks", "段数");
+            _gridCompare.Columns.Add("Duration", "耗时(s)");
+            _gridCompare.Columns.Add("MaxErr", "最大误差(mm)");
+            _gridCompare.Columns.Add("RmsErr", "RMS误差(mm)");
+            _gridCompare.Columns.Add("P95Err", "P95误差(mm)");
+            _gridCompare.Columns.Add("PeakSpeed", "峰值速度(mm/s)");
+            _gridCompare.Columns.Add("Bounds", "行程校验");
+
+            // Relative fill weights: long strategy names need room, short numeric columns do not.
+            float[] fillWeights = { 290f, 72f, 76f, 108f, 100f, 100f, 132f, 84f };
+            for (int i = 0; i < fillWeights.Length && i < _gridCompare.Columns.Count; i++)
+            {
+                _gridCompare.Columns[i].FillWeight = fillWeights[i];
+                _gridCompare.Columns[i].SortMode = DataGridViewColumnSortMode.NotSortable;
+            }
+
+            _gridCompare.SelectionChanged += delegate { UpdateComparisonOverlay(); };
+            _gridCompare.CellDoubleClick += delegate
+            {
+                if (_gridCompare.SelectedRows.Count > 0)
+                {
+                    int idx = _gridCompare.SelectedRows[0].Index;
+                    if (idx >= 0 && idx < _comparisonRows.Count)
+                    {
+                        SelectStrategyById(_comparisonRows[idx].StrategyId);
+                        _tabs.SelectedIndex = 0;
+                    }
+                }
+            };
+
+            tab.Controls.Add(_gridCompare);
+            tab.Controls.Add(topBar);
+        }
+
+        private void BuildCodeTab(TabPage tab)
+        {
+            tab.BackColor = SystemColors.Control;
+            tab.Padding = new Padding(6);
+
+            Panel topBar = new Panel { Dock = DockStyle.Top, Height = 32 };
+            _btnCopyCode = new Button { Text = "复制代码", Location = new Point(0, 2), Size = new Size(82, 26) };
+            _btnCopyCode.Click += delegate
+            {
+                if (!string.IsNullOrEmpty(_txtCode.Text))
+                {
+                    Clipboard.SetText(_txtCode.Text);
+                }
+            };
+            _lblCodeStatus = new Label
+            {
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(92, 7),
+                Height = 17,
+                ForeColor = SystemColors.GrayText
+            };
+            ToolTip statusToolTip = new ToolTip();
+            _lblCodeStatus.TextChanged += delegate { statusToolTip.SetToolTip(_lblCodeStatus, _lblCodeStatus.Text); };
+            topBar.Resize += delegate
+            {
+                _lblCodeStatus.Width = Math.Max(120, topBar.ClientSize.Width - _lblCodeStatus.Left - 4);
+            };
+            topBar.Controls.Add(_btnCopyCode);
+            topBar.Controls.Add(_lblCodeStatus);
+
+            _txtCode = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                WordWrap = false,
+                ScrollBars = ScrollBars.Both,
+                Font = new Font("Consolas", 9f),
+                BackColor = Color.White,
+                HideSelection = true
+            };
+            // The native edit control selects all on focus after GotFocus, so the deselect is deferred.
+            _txtCode.GotFocus += delegate { _txtCode.BeginInvoke(new Action(_txtCode.DeselectAll)); };
+
+            tab.Controls.Add(_txtCode);
+            tab.Controls.Add(topBar);
+        }
+
+        private void PopulateRegistries()
+        {
+            _suppressReplanDepth++;
+            try
+            {
+                _cmbSequencer.Items.Clear();
+                IReadOnlyList<IContourSequencer> seqs = _pipeline.Sequencers.GetAll();
+                int defaultSeqIdx = 0;
+                for (int i = 0; i < seqs.Count; i++)
+                {
+                    _cmbSequencer.Items.Add(new KeyValueItem(seqs[i].Id, seqs[i].DisplayName));
+                    if (string.Equals(seqs[i].Id, "nearest-neighbor", StringComparison.OrdinalIgnoreCase))
+                    {
+                        defaultSeqIdx = i;
+                    }
+                }
+                if (_cmbSequencer.Items.Count > 0)
+                {
+                    _cmbSequencer.SelectedIndex = defaultSeqIdx;
+                }
+
+                _cmbStrategy.Items.Clear();
+                IReadOnlyList<IInterpolationStrategy> strats = _pipeline.Strategies.GetAll();
+                for (int i = 0; i < strats.Count; i++)
+                {
+                    _cmbStrategy.Items.Add(new KeyValueItem(strats[i].Id, strats[i].DisplayName));
+                }
+                if (_cmbStrategy.Items.Count > 0)
+                {
+                    _cmbStrategy.SelectedIndex = 0;
+                }
+            }
+            finally
+            {
+                _suppressReplanDepth--;
+            }
+        }
+
+        private void RefreshSoftLimits()
+        {
+            _activeBounds = PmacStageTelemetry.ReadSoftLimits(_service);
+            _viewport.SoftLimits = _activeBounds;
+            string source = _activeBounds.FromController ? "板卡" : "默认";
+            _lblBoundsSummary.Text = string.Format(
+                CultureInfo.InvariantCulture,
+                "软限位({0}): X[{1:0}..{2:0}] Y[{3:0}..{4:0}]",
+                source,
+                _activeBounds.XMinMm,
+                _activeBounds.XMaxMm,
+                _activeBounds.YMinMm,
+                _activeBounds.YMaxMm);
+        }
+
+        private void UpdateMappingControlStates()
+        {
+            WorkspaceMappingMode mode = GetSelectedMappingMode();
+            bool isFit = mode == WorkspaceMappingMode.FitPreserveScale || mode == WorkspaceMappingMode.FitFillWorkspace;
+            bool isManual = mode == WorkspaceMappingMode.Manual;
+            bool isAnchor = mode == WorkspaceMappingMode.AnchorToMachineOrigin;
+
+            _numMargin.Enabled = isFit;
+            _numScale.Enabled = isManual;
+            _numOffsetX.Enabled = isManual || isAnchor;
+            _numOffsetY.Enabled = isManual || isAnchor;
+        }
+
+        private void UpdateStrategyParamControl()
+        {
+            string stratId = GetSelectedStrategyId();
+            _suppressReplanDepth++;
+            try
+            {
+                IInterpolationStrategy strat;
+                bool supportsPreComp = _pipeline.Strategies.TryGet(stratId, out strat) && strat.Capabilities.SupportsPreCompensation;
+                _chkPreComp.Enabled = supportsPreComp;
+
+                if (string.Equals(stratId, "pmac-pvt", StringComparison.OrdinalIgnoreCase))
+                {
+                    _lblStrategyParam.Text = "弦误差(mm):";
+                    ConfigureNumeric(_numStrategyParam, 0.001m, 1.0m, 0.02m, 3, 0.01m);
+                }
+                else if (string.Equals(stratId, "pmac-spline1", StringComparison.OrdinalIgnoreCase))
+                {
+                    _lblStrategyParam.Text = "段时 TM(ms):";
+                    ConfigureNumeric(_numStrategyParam, 5m, 500m, 20m, 1, 5m);
+                }
+                else if (string.Equals(stratId, "self-time-division", StringComparison.OrdinalIgnoreCase))
+                {
+                    _lblStrategyParam.Text = "周期 dt(ms):";
+                    ConfigureNumeric(_numStrategyParam, 1m, 50m, 10m, 1, 2m);
+                }
+                else if (string.Equals(stratId, "self-point-by-point", StringComparison.OrdinalIgnoreCase))
+                {
+                    _lblStrategyParam.Text = "脉冲步长(mm):";
+                    ConfigureNumeric(_numStrategyParam, 0.01m, 2.0m, 0.10m, 2, 0.05m);
+                }
+                else
+                {
+                    _lblStrategyParam.Text = "I5113(ms):";
+                    ConfigureNumeric(_numStrategyParam, 1m, 50m, 10m, 1, 1m);
+                }
+            }
+            finally
+            {
+                _suppressReplanDepth--;
+            }
+        }
+
+        private PathPlanningOptions ReadOptionsFromUi()
+        {
+            string stratId = GetSelectedStrategyId();
+            PathPlanningOptions opt = new PathPlanningOptions
+            {
+                Mapping = new WorkspaceMappingOptions
+                {
+                    Mode = GetSelectedMappingMode(),
+                    InvertY = _chkInvertY.Checked,
+                    MarginMm = (double)_numMargin.Value,
+                    Scale = (double)_numScale.Value,
+                    RotationDeg = (double)_numRotation.Value,
+                    OffsetXMm = (double)_numOffsetX.Value,
+                    OffsetYMm = (double)_numOffsetY.Value
+                },
+                ChainToleranceMm = (double)_numChainTol.Value,
+                SequencerId = GetSelectedSequencerId(),
+                StrategyId = stratId,
+                FeedrateMmPerSec = (double)_numFeed.Value,
+                MaxAccelMmPerSec2 = (double)_numAccel.Value,
+                AccelTimeMs = (int)_numTa.Value,
+                SCurveTimeMs = (int)_numTs.Value,
+                CornerExactStopAngleDeg = (double)_numCornerAngle.Value,
+                EnableSplinePreCompensation = _chkPreComp.Checked,
+                Emit = new PmacEmitOptions
+                {
+                    ProgramNumber = (int)_numProgNumber.Value,
+                    CoordinateSystem = 1,
+                    EmitSetupHeader = true,
+                    EmitGatherCommands = _chkGather.Checked
+                }
+            };
+
+            double paramVal = (double)_numStrategyParam.Value;
+            if (string.Equals(stratId, "pmac-pvt", StringComparison.OrdinalIgnoreCase))
+            {
+                opt.MaxChordErrorMm = paramVal;
+            }
+            else if (string.Equals(stratId, "pmac-spline1", StringComparison.OrdinalIgnoreCase))
+            {
+                opt.SplineSegmentTimeMs = paramVal;
+            }
+            else if (string.Equals(stratId, "self-time-division", StringComparison.OrdinalIgnoreCase))
+            {
+                opt.SelfInterpCycleMs = paramVal;
+            }
+            else if (string.Equals(stratId, "self-point-by-point", StringComparison.OrdinalIgnoreCase))
+            {
+                opt.PulseStepMm = paramVal;
+            }
+            else
+            {
+                opt.SegmentationTimeMs = paramVal;
+            }
+
+            return opt;
+        }
+
+        private void UpdateCodePreview()
+        {
+            if (_currentPlan == null)
+            {
+                _txtCode.Text = string.Empty;
+                _lblCodeStatus.Text = string.Empty;
+                _btnExportPmc.Enabled = false;
+                return;
+            }
+
+            PathPlanningOptions opt = ReadOptionsFromUi();
+            _currentEmit = _emitter.Emit(_currentPlan, opt.Emit);
+            _btnExportPmc.Enabled = _currentEmit.Success;
+            _btnExportCsv.Enabled = _currentPlan.SimulatedTrajectory.Count > 0;
+
+            int warningCount = 0;
+            string firstWarning = null;
+            for (int i = 0; i < _currentPlan.Diagnostics.Count; i++)
+            {
+                PlanDiagnostic diag = _currentPlan.Diagnostics[i];
+                if (diag.Severity == DiagnosticSeverity.Warning)
+                {
+                    warningCount++;
+                    if (firstWarning == null)
+                    {
+                        firstWarning = diag.Message;
+                    }
+                }
+            }
+            string warningSuffix = warningCount > 0
+                ? string.Format(" | 警告 {0} 条：{1}", warningCount, firstWarning)
+                : string.Empty;
+
+            if (_currentEmit.Success)
+            {
+                _txtCode.Text = _currentEmit.ProgramText;
+                _lblCodeStatus.Text = string.Format("7-bit ASCII 校验通过（{0} 行）{1}", _currentEmit.ProgramText.Split('\n').Length, warningSuffix);
+                _lblCodeStatus.ForeColor = SystemColors.GrayText;
+            }
+            else
+            {
+                _txtCode.Text = "; Export blocked:\r\n; " + string.Join("\r\n; ", _currentEmit.Errors);
+                _lblCodeStatus.Text = "已禁止导出：" + string.Join("；", _currentEmit.Errors);
+                _lblCodeStatus.ForeColor = ErrorRed;
+            }
+        }
+
+        private void UpdateStatusBar()
+        {
+            if (_currentPlan == null || _currentPlan.OrderedContours.Count == 0)
+            {
+                _lblStatusSummary.Text = "轮廓: 0 | 加工: 0.0 mm | 空移: 0.0 mm | 耗时: 0.0 s";
+                _lblBoundsStatus.Text = _planStale ? "画布已更新，请点击「重新规划」" : "行程校验: 待规划";
+                _lblBoundsStatus.ForeColor = SystemColors.GrayText;
+                return;
+            }
+
+            PlanStatistics s = _currentPlan.Statistics;
+            string staleTag = _planStale ? " [画布已变更]" : string.Empty;
+            _lblStatusSummary.Text = string.Format(
+                CultureInfo.InvariantCulture,
+                "轮廓: {0} | 加工: {1:0.0} mm | 空移: {2:0.0} mm (省 {3:0}%) | 耗时: {4:0.00} s | 最大误差: {5:0.####} mm{6}",
+                s.ContourCount,
+                s.CuttingLengthMm,
+                s.RapidLengthMm,
+                s.RapidSavingsPercent,
+                s.EstimatedDurationSec,
+                _currentPlan.Accuracy.MaxErrorMm,
+                staleTag);
+
+            if (_currentPlan.Validation.IsValid)
+            {
+                _lblBoundsStatus.Text = "行程校验: 通过";
+                _lblBoundsStatus.ForeColor = SystemColors.ControlText;
+            }
+            else
+            {
+                _lblBoundsStatus.Text = string.Format("行程校验: 越限 {0} 处（已禁止导出）", _currentPlan.Validation.Violations.Count);
+                _lblBoundsStatus.ForeColor = ErrorRed;
+            }
+
+            if (_lblBoundsStatus.Parent != null)
+            {
+                _lblBoundsStatus.Left = Math.Max(
+                    _lblStatusSummary.Right + 16,
+                    _lblBoundsStatus.Parent.ClientSize.Width - _lblBoundsStatus.Width - 12);
+            }
+        }
+
+        private void PopulateComparisonGrid()
+        {
+            _gridCompare.Rows.Clear();
+            for (int i = 0; i < _comparisonRows.Count; i++)
+            {
+                StrategyComparisonRow r = _comparisonRows[i];
+                _gridCompare.Rows.Add(
+                    r.DisplayName,
+                    r.BlockCount,
+                    r.EstimatedDurationSec.ToString("0.00", CultureInfo.InvariantCulture),
+                    r.MaxErrorMm.ToString("0.#####", CultureInfo.InvariantCulture),
+                    r.RmsErrorMm.ToString("0.#####", CultureInfo.InvariantCulture),
+                    r.P95ErrorMm.ToString("0.#####", CultureInfo.InvariantCulture),
+                    r.PeakSpeedMmPerSec.ToString("0.0", CultureInfo.InvariantCulture),
+                    r.IsWithinBounds ? "通过" : "越限");
+            }
+            UpdateComparisonOverlay();
+        }
+
+        private void UpdateComparisonOverlay()
+        {
+            if (!_chkOverlaySelected.Checked || _gridCompare.SelectedRows.Count == 0)
+            {
+                _viewport.ComparisonPlan = null;
+                return;
+            }
+            int idx = _gridCompare.SelectedRows[0].Index;
+            if (idx >= 0 && idx < _comparisonRows.Count)
+            {
+                MotionPlan candidate = _comparisonRows[idx].Plan;
+                _viewport.ComparisonPlan = (_currentPlan != null && candidate.StrategyId == _currentPlan.StrategyId)
+                    ? null
+                    : candidate;
+            }
+        }
+
+        private void SelectStrategyById(string strategyId)
+        {
+            for (int i = 0; i < _cmbStrategy.Items.Count; i++)
+            {
+                KeyValueItem item = _cmbStrategy.Items[i] as KeyValueItem;
+                if (item != null && string.Equals(item.Key, strategyId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _cmbStrategy.SelectedIndex = i;
+                    return;
+                }
+            }
+        }
+
+        private void BtnPlayPause_Click(object sender, EventArgs e)
+        {
+            if (_currentPlan == null || _currentPlan.SimulatedTrajectory.Count == 0)
+            {
+                return;
+            }
+
+            if (_executor.State == MotionExecutorState.Running)
+            {
+                _executor.Pause();
+                StopPlaybackTimer();
+            }
+            else if (_executor.State == MotionExecutorState.Paused)
+            {
+                _executor.Resume();
+                _playbackTimer.Start();
+            }
+            else
+            {
+                _executor.Start();
+                _playbackTimer.Start();
+            }
+            UpdatePlayButtonText();
+        }
+
+        private void PlaybackTimer_Tick(object sender, EventArgs e)
+        {
+            if (!_executor.AdvanceByRealMs(_playbackTimer.Interval))
+            {
+                StopPlaybackTimer();
+                UpdatePlayButtonText();
+            }
+        }
+
+        private void Executor_ProgressChanged(MotionExecutionProgress progress)
+        {
+            _viewport.CurrentSample = progress.CurrentSample;
+            _chart.CurrentTimeMs = progress.CurrentTimeMs;
+            SyncTimelineControls(progress.CurrentTimeMs, progress.TotalTimeMs);
+        }
+
+        private void Executor_Completed(MotionExecutionCompleted completed)
+        {
+            StopPlaybackTimer();
+            UpdatePlayButtonText();
+        }
+
+        private void SyncTimelineControls(double currentMs, double totalMs)
+        {
+            if (totalMs > 0)
+            {
+                int val = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, currentMs / totalMs)) * _trkTimeline.Maximum);
+                if (_trkTimeline.Value != val)
+                {
+                    _trkTimeline.Value = val;
+                }
+            }
+            else
+            {
+                _trkTimeline.Value = 0;
+            }
+
+            TrajectorySample sample = _executor.GetCurrentSample();
+            double speed = sample != null ? sample.SpeedMmPerSec : 0.0;
+            _lblPlayReadout.Text = string.Format(
+                CultureInfo.InvariantCulture,
+                "t={0:0.00}s v={1:0.0}",
+                currentMs / 1000.0,
+                speed);
+        }
+
+        private void UpdatePlayButtonText()
+        {
+            _btnPlayPause.Text = _executor.State == MotionExecutorState.Running ? "暂停" : "播放";
+        }
+
+        private void StopPlaybackTimer()
+        {
+            _playbackTimer.Stop();
+        }
+
+        private void BtnExportPmc_Click(object sender, EventArgs e)
+        {
+            UpdateCodePreview();
+            if (_currentEmit == null || !_currentEmit.Success)
+            {
+                MessageBox.Show(
+                    "当前路径规划未通过行程或语法校验，无法导出 .pmc。",
+                    "导出 .pmc",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "导出 Turbo PMAC 运动程序";
+                dlg.Filter = "PMAC 运动程序|*.pmc|所有文件|*.*";
+                dlg.FileName = string.Format("prog{0}_{1}.pmc", (int)_numProgNumber.Value, _currentPlan.StrategyId);
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                File.WriteAllText(dlg.FileName, _currentEmit.ProgramText, Encoding.ASCII);
+            }
+        }
+
+        private void BtnExportCsv_Click(object sender, EventArgs e)
+        {
+            if (_currentPlan == null || _currentPlan.SimulatedTrajectory.Count == 0)
+            {
+                return;
+            }
+
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "导出仿真轨迹与对比数据 CSV";
+                dlg.Filter = "CSV 数据表|*.csv";
+                dlg.FileName = string.Format("trajectory_{0}.csv", _currentPlan.StrategyId);
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                if (_tabs.SelectedIndex == 1 && _comparisonRows.Count > 0)
+                {
+                    TrajectoryCsvExporter.SaveComparisonCsv(dlg.FileName, _comparisonRows);
+                }
+                else
+                {
+                    TrajectoryCsvExporter.SaveTrajectoryCsv(dlg.FileName, _currentPlan);
+                }
+            }
+        }
+
+        private void Canvas_ShapesChanged()
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+            IReadOnlyList<GeoShape> shapes = _shapesProvider();
+            if (shapes != null && shapes.Count <= AutoReplanShapeThreshold)
+            {
+                Replan();
+            }
+            else
+            {
+                _planStale = true;
+                UpdateStatusBar();
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            StopPlaybackTimer();
+            if (_canvas != null)
+            {
+                _canvas.ShapesChanged -= Canvas_ShapesChanged;
+            }
+            base.OnFormClosing(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _playbackTimer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private WorkspaceMappingMode GetSelectedMappingMode()
+        {
+            KeyValueItem item = _cmbMode.SelectedItem as KeyValueItem;
+            if (item == null) return WorkspaceMappingMode.FitPreserveScale;
+            return (WorkspaceMappingMode)Enum.Parse(typeof(WorkspaceMappingMode), item.Key);
+        }
+
+        private string GetSelectedSequencerId()
+        {
+            KeyValueItem item = _cmbSequencer.SelectedItem as KeyValueItem;
+            return item != null ? item.Key : "nearest-neighbor";
+        }
+
+        private string GetSelectedStrategyId()
+        {
+            KeyValueItem item = _cmbStrategy.SelectedItem as KeyValueItem;
+            return item != null ? item.Key : "pmac-linear-circle";
+        }
+
+        private static Label MakeLabel(string text, int x, int y)
+        {
+            return new Label { Text = text, Location = new Point(x, y), AutoSize = true };
+        }
+
+        private NumericUpDown MakeNumeric(int x, int y, int width, decimal min, decimal max, decimal val, int decimals, decimal inc)
+        {
+            NumericUpDown num = new NumericUpDown
+            {
+                Location = new Point(x, y),
+                Width = width,
+                Minimum = min,
+                Maximum = max,
+                DecimalPlaces = decimals,
+                Increment = inc,
+                Value = val
+            };
+            num.ValueChanged += delegate
+            {
+                if (_suppressReplanDepth == 0)
+                {
+                    Replan();
+                }
+            };
+            return num;
+        }
+
+        private static void ConfigureNumeric(NumericUpDown num, decimal min, decimal max, decimal value, int decimals, decimal inc)
+        {
+            num.DecimalPlaces = decimals;
+            num.Increment = inc;
+            num.Minimum = min;
+            num.Maximum = max;
+            num.Value = Math.Max(min, Math.Min(max, value));
+        }
+    }
+}

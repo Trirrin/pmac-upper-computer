@@ -62,6 +62,7 @@
     <Compile Include="Helpers\FakePmacService.cs" />
     <Compile Include="Helpers\TestCanvas.cs" />
     <Compile Include="Helpers\TestMainForm.cs" />
+    <Compile Include="Helpers\SampleRepository.cs" />
     <Compile Include="Services\CadRoundTripTests.cs" />
     <Compile Include="Services\CoordinateMapperTests.cs" />
     <Compile Include="Services\DwgParserTests.cs" />
@@ -72,12 +73,18 @@
     <Compile Include="Services\ShapeBuilderTests.cs" />
     <Compile Include="Services\ShapeFileTests.cs" />
     <Compile Include="Services\ShapeTransformTests.cs" />
+    <Compile Include="Services\PathPlanning\WorkspaceMapperTests.cs" />
+    <Compile Include="Services\PathPlanning\ContourExtractorAndSequencerTests.cs" />
+    <Compile Include="Services\PathPlanning\InterpolationStrategiesTests.cs" />
+    <Compile Include="Services\PathPlanning\BoundsAndPmacEmitterTests.cs" />
+    <Compile Include="Services\PathPlanning\TrajectoryComparerAndStreamingTests.cs" />
     <Compile Include="Ui\CanvasDrawingTests.cs" />
     <Compile Include="Ui\CanvasSnapTests.cs" />
     <Compile Include="Ui\CanvasViewAndRenderingTests.cs" />
     <Compile Include="Ui\CoordinateInputPanelTests.cs" />
     <Compile Include="Ui\JogDebugFormTests.cs" />
     <Compile Include="Ui\MainFormTests.cs" />
+    <Compile Include="Ui\PathPlanningFormTests.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

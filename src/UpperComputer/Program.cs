@@ -5,7 +5,9 @@ using System.IO;
 using System.Text;
 using System.Windows.Forms;
 using UpperComputer.Models;
+using UpperComputer.Models.PathPlanning;
 using UpperComputer.Services;
+using UpperComputer.Services.PathPlanning;
 using UpperComputer.Ui;
 
 namespace UpperComputer
@@ -31,6 +33,17 @@ namespace UpperComputer
                 if (cmd == "--dwg" && args.Length >= 3)
                 {
                     Environment.ExitCode = RunDwgOut(args[1], args[2]);
+                    return;
+                }
+                if (cmd == "--plan")
+                {
+                    if (args.Length < 3)
+                    {
+                        Environment.ExitCode = 2;
+                        return;
+                    }
+                    string strategyId = args.Length >= 4 ? args[3] : "pmac-linear-circle";
+                    Environment.ExitCode = RunPlan(args[1], args[2], strategyId);
                     return;
                 }
                 if (cmd == "--shot" && args.Length >= 3)
@@ -229,6 +242,62 @@ namespace UpperComputer
             catch (Exception ex)
             {
                 File.WriteAllText(outPath + ".err", ex.ToString(), Encoding.UTF8);
+                return 2;
+            }
+        }
+
+        private static int RunPlan(string inPath, string outPmcPath, string strategyId)
+        {
+            try
+            {
+                List<GeoShape> shapes = CadFileParser.Parse(inPath);
+                PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
+                PathPlanningOptions options = new PathPlanningOptions { StrategyId = strategyId };
+                MotionPlan plan = pipeline.Plan(shapes, StageBounds.DefaultSoftLimits, options);
+                ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, options.Emit);
+
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("文件：" + inPath);
+                sb.AppendLine("插补策略：" + plan.StrategyId + "，排序：" + plan.SequencerId);
+                sb.AppendLine(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "有效行程：X {0:0.00}~{1:0.00}　Y {2:0.00}~{3:0.00} mm",
+                    plan.ActiveBounds.XMinMm,
+                    plan.ActiveBounds.XMaxMm,
+                    plan.ActiveBounds.YMinMm,
+                    plan.ActiveBounds.YMaxMm));
+                sb.AppendLine(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "图元 {0} 个，轮廓 {1} 条，运动段 {2} 段",
+                    plan.Statistics.InputShapeCount,
+                    plan.Statistics.ContourCount,
+                    plan.Statistics.BlockCount));
+                sb.AppendLine(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "加工 {0:0.00} mm，空移 {1:0.00} mm（省 {2:0.0}%）",
+                    plan.Statistics.CuttingLengthMm,
+                    plan.Statistics.RapidLengthMm,
+                    plan.Statistics.RapidSavingsPercent));
+                sb.AppendLine(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "预计耗时 {0:0.000} s，最大误差 {1:0.000000} mm，RMS 误差 {2:0.000000} mm",
+                    plan.Statistics.EstimatedDurationSec,
+                    plan.Accuracy.MaxErrorMm,
+                    plan.Accuracy.RmsErrorMm));
+                sb.AppendLine("校验：" + (emit.Success ? "通过" : "未通过（" + string.Join("；", emit.Errors) + "）"));
+
+                File.WriteAllText(outPmcPath + ".txt", sb.ToString(), Encoding.UTF8);
+                if (!emit.Success)
+                {
+                    return 2;
+                }
+
+                File.WriteAllText(outPmcPath, emit.ProgramText, Encoding.ASCII);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(outPmcPath + ".err", ex.ToString(), Encoding.UTF8);
                 return 2;
             }
         }

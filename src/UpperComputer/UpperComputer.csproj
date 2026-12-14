@@ -92,6 +92,12 @@
     <Compile Include="Models\MapConfig.cs" />
     <Compile Include="Models\MachineStatus.cs" />
     <Compile Include="Models\StageBounds.cs" />
+    <Compile Include="Models\PathPlanning\WorkspaceMappingOptions.cs" />
+    <Compile Include="Models\PathPlanning\PathPrimitive.cs" />
+    <Compile Include="Models\PathPlanning\MotionBlock.cs" />
+    <Compile Include="Models\PathPlanning\TrajectorySample.cs" />
+    <Compile Include="Models\PathPlanning\PathPlanningOptions.cs" />
+    <Compile Include="Models\PathPlanning\MotionPlan.cs" />
     <Compile Include="Services\IPmacService.cs" />
     <Compile Include="Services\PmacPcommService.cs" />
     <Compile Include="Services\PmacStageTelemetry.cs" />
@@ -109,11 +115,36 @@
     <Compile Include="Services\ShapeBuilder.cs" />
     <Compile Include="Services\ShapeFile.cs" />
     <Compile Include="Services\GeometryAdvisor.cs" />
+    <Compile Include="Services\PathPlanning\IWorkspaceMapper.cs" />
+    <Compile Include="Services\PathPlanning\IContourExtractor.cs" />
+    <Compile Include="Services\PathPlanning\IContourSequencer.cs" />
+    <Compile Include="Services\PathPlanning\IInterpolationStrategy.cs" />
+    <Compile Include="Services\PathPlanning\Strategies\TrajectoryKinematics.cs" />
+    <Compile Include="Services\PathPlanning\Strategies\PmacLinearCircleStrategy.cs" />
+    <Compile Include="Services\PathPlanning\Strategies\PmacPvtStrategy.cs" />
+    <Compile Include="Services\PathPlanning\Strategies\PmacSplineStrategy.cs" />
+    <Compile Include="Services\PathPlanning\Strategies\TimeDivisionStrategy.cs" />
+    <Compile Include="Services\PathPlanning\Strategies\PointByPointStrategy.cs" />
+    <Compile Include="Services\PathPlanning\PathBoundsValidator.cs" />
+    <Compile Include="Services\PathPlanning\ITrajectoryComparer.cs" />
+    <Compile Include="Services\PathPlanning\IMotionProgramEmitter.cs" />
+    <Compile Include="Services\PathPlanning\IMotionExecutor.cs" />
+    <Compile Include="Services\PathPlanning\IStreamingPathPlanner.cs" />
+    <Compile Include="Services\PathPlanning\PathPlanningPipeline.cs" />
     <Compile Include="Ui\CanvasPanel.cs" />
     <Compile Include="Ui\StageMapControl.cs">
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Ui\JogDebugForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Ui\PathViewportControl.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Ui\ProfileChartControl.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Ui\PathPlanningForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Ui\MainForm.cs">
