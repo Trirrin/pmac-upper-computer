@@ -24,7 +24,11 @@ namespace UpperComputer.Ui
         private readonly PathPlanningPipeline _pipeline;
         private readonly PmacProgramEmitter _emitter = new PmacProgramEmitter();
         private readonly SimulatedMotionExecutor _executor = new SimulatedMotionExecutor();
+        private readonly PmacMotionExecutor _machine;
         private readonly Timer _playbackTimer;
+        private readonly Timer _machineTimer;
+        private readonly ToolTip _machineToolTip;
+        private readonly Func<string, bool> _confirmOverwrite;
 
         private StageBounds _activeBounds = StageBounds.DefaultSoftLimits;
         private MotionPlan _currentPlan;
@@ -32,6 +36,7 @@ namespace UpperComputer.Ui
         private IReadOnlyList<StrategyComparisonRow> _comparisonRows = new StrategyComparisonRow[0];
         private int _suppressReplanDepth;
         private bool _planStale;
+        private bool _machineWasActive;
 
         // Left parameter controls
         private ComboBox _cmbMode;
@@ -43,6 +48,7 @@ namespace UpperComputer.Ui
         private NumericUpDown _numOffsetY;
         private Label _lblBoundsSummary;
 
+        private Panel _leftPanel;
         private NumericUpDown _numChainTol;
         private ComboBox _cmbSequencer;
         private ComboBox _cmbStrategy;
@@ -65,6 +71,10 @@ namespace UpperComputer.Ui
         // Right tab controls
         private TabControl _tabs;
         private PathViewportControl _viewport;
+        private Button _btnInstall;
+        private Button _btnMachineRun;
+        private Button _btnMachineStop;
+        private Label _lblMachineStatus;
         private Button _btnPlayPause;
         private Button _btnResetPlay;
         private TrackBar _trkTimeline;
@@ -105,7 +115,8 @@ namespace UpperComputer.Ui
             Func<IReadOnlyList<GeoShape>> shapesProvider,
             IPmacService service,
             CanvasPanel canvas = null,
-            PathPlanningPipeline pipeline = null)
+            PathPlanningPipeline pipeline = null,
+            Func<string, bool> confirmOverwrite = null)
         {
             if (shapesProvider == null) throw new ArgumentNullException("shapesProvider");
 
@@ -113,6 +124,7 @@ namespace UpperComputer.Ui
             _service = service;
             _canvas = canvas;
             _pipeline = pipeline ?? PathPlanningPipeline.CreateDefault();
+            _confirmOverwrite = confirmOverwrite ?? ConfirmOverwriteWithDialog;
 
             Text = "路径规划与仿真 - XY 工作台";
             Font = new Font("微软雅黑", 9f);
@@ -120,9 +132,16 @@ namespace UpperComputer.Ui
             MinimumSize = new Size(880, 560);
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
+            KeyPreview = true;
 
             _playbackTimer = new Timer { Interval = 33 };
             _playbackTimer.Tick += PlaybackTimer_Tick;
+            _machineTimer = new Timer { Interval = PmacMotionExecutor.PollIntervalMs };
+            _machineTimer.Tick += delegate { _machine.Poll(); };
+            _machineToolTip = new ToolTip();
+            _machine = new PmacMotionExecutor(service);
+            _machine.ProgressChanged += Executor_ProgressChanged;
+            _machine.Completed += Machine_Completed;
 
             _suppressReplanDepth++;
             try
@@ -149,12 +168,33 @@ namespace UpperComputer.Ui
             Replan();
         }
 
+        /// <summary>True while the controller is executing or holding the workbench's program.</summary>
+        public bool IsMachineMotionActive
+        {
+            get { return _machine.IsActive; }
+        }
+
+        /// <summary>Raised whenever IsMachineMotionActive changes.</summary>
+        public event Action MachineStateChanged;
+
+        /// <summary>Stops a running program and returns once the axes are confirmed still or their stop could not be confirmed.</summary>
+        public void StopMachineMotion()
+        {
+            _machine.Stop();
+        }
+
         // Internal accessors for headless WinForms unit tests.
         internal MotionPlan CurrentPlan { get { return _currentPlan; } }
         internal IReadOnlyList<StrategyComparisonRow> ComparisonRows { get { return _comparisonRows; } }
         internal PathViewportControl Viewport { get { return _viewport; } }
         internal ProfileChartControl ProfileChart { get { return _chart; } }
         internal Button ExportPmcButton { get { return _btnExportPmc; } }
+        internal Button InstallButton { get { return _btnInstall; } }
+        internal Button MachineRunButton { get { return _btnMachineRun; } }
+        internal Button MachineStopButton { get { return _btnMachineStop; } }
+        internal Button PlayButton { get { return _btnPlayPause; } }
+        internal Label MachineStatusLabel { get { return _lblMachineStatus; } }
+        internal Panel PlanInputs { get { return _leftPanel; } }
         internal ComboBox ModeCombo { get { return _cmbMode; } }
         internal ComboBox StrategyCombo { get { return _cmbStrategy; } }
         internal CheckBox PreCompCheckBox { get { return _chkPreComp; } }
@@ -167,12 +207,21 @@ namespace UpperComputer.Ui
 
         public void OnConnectionChanged()
         {
+            _machine.OnConnectionChanged();
             RefreshSoftLimits();
             Replan();
         }
 
         public void Replan()
         {
+            if (_machine.IsActive)
+            {
+                // The controller is executing the plan on screen; keep it there until the run ends.
+                _planStale = true;
+                UpdateMachineControls();
+                return;
+            }
+
             _planStale = false;
             StopPlaybackTimer();
 
@@ -190,7 +239,7 @@ namespace UpperComputer.Ui
             _chart.Plan = _currentPlan;
             _chart.CurrentTimeMs = 0.0;
 
-            SyncTimelineControls(0.0, _executor.TotalTimeMs);
+            SyncTimelineControls(0.0, _executor.TotalTimeMs, _executor.GetCurrentSample());
             UpdateCodePreview();
             UpdateStatusBar();
             UpdatePlayButtonText();
@@ -238,7 +287,7 @@ namespace UpperComputer.Ui
                 _lblBoundsStatus.Left = Math.Max(_lblStatusSummary.Right + 16, bottomStatus.ClientSize.Width - _lblBoundsStatus.Width - 12);
             };
 
-            Panel leftPanel = new Panel
+            _leftPanel = new Panel
             {
                 Dock = DockStyle.Left,
                 Width = 344,
@@ -247,7 +296,7 @@ namespace UpperComputer.Ui
                 BackColor = SystemColors.Control
             };
 
-            BuildLeftControls(leftPanel);
+            BuildLeftControls(_leftPanel);
 
             Panel rightPanel = new Panel
             {
@@ -271,7 +320,7 @@ namespace UpperComputer.Ui
             rightPanel.Controls.Add(_tabs);
 
             Controls.Add(rightPanel);
-            Controls.Add(leftPanel);
+            Controls.Add(_leftPanel);
             Controls.Add(bottomStatus);
         }
 
@@ -589,7 +638,44 @@ namespace UpperComputer.Ui
 
             tab.Controls.Add(_viewport);
             tab.Controls.Add(playbackBar);
+            tab.Controls.Add(BuildMachineBar());
             tab.Controls.Add(chartPanel);
+        }
+
+        private Panel BuildMachineBar()
+        {
+            Panel bar = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 34,
+                Padding = new Padding(0, 4, 0, 2)
+            };
+
+            _btnInstall = new Button { Text = "下载校验", Location = new Point(0, 4), Size = new Size(86, 26) };
+            _btnInstall.Click += BtnInstall_Click;
+
+            _btnMachineRun = new Button { Text = "运行", Location = new Point(90, 4), Size = new Size(62, 26) };
+            _btnMachineRun.Click += BtnMachineRun_Click;
+
+            _btnMachineStop = new Button { Text = "停止", Location = new Point(156, 4), Size = new Size(62, 26) };
+            _btnMachineStop.Click += delegate { StopMachineMotion(); };
+
+            Label title = new Label { Text = "实机:", AutoSize = true, Location = new Point(226, 9) };
+
+            _lblMachineStatus = new Label
+            {
+                AutoEllipsis = true,
+                Location = new Point(260, 9),
+                Size = new Size(300, 17),
+                ForeColor = SystemColors.GrayText
+            };
+
+            bar.Controls.AddRange(new Control[] { _btnInstall, _btnMachineRun, _btnMachineStop, title, _lblMachineStatus });
+            bar.Resize += delegate
+            {
+                _lblMachineStatus.Width = Math.Max(120, bar.ClientSize.Width - _lblMachineStatus.Left - 8);
+            };
+            return bar;
         }
 
         private void BuildComparisonTab(TabPage tab)
@@ -918,6 +1004,119 @@ namespace UpperComputer.Ui
                 _lblCodeStatus.Text = "已禁止导出：" + string.Join("；", _currentEmit.Errors);
                 _lblCodeStatus.ForeColor = ErrorRed;
             }
+            UpdateMachineControls();
+        }
+
+        private void BtnInstall_Click(object sender, EventArgs e)
+        {
+            if (_currentPlan == null || _currentEmit == null || !_currentEmit.Success)
+            {
+                return;
+            }
+
+            // Entering the program is one synchronous exchange per statement.
+            Cursor.Current = Cursors.WaitCursor;
+            try
+            {
+                _machine.Install(_currentPlan, _currentEmit.ProgramText, _confirmOverwrite);
+            }
+            finally
+            {
+                Cursor.Current = Cursors.Default;
+            }
+            UpdateMachineControls();
+        }
+
+        private void BtnMachineRun_Click(object sender, EventArgs e)
+        {
+            if (_machine.State == MotionExecutorState.Running)
+            {
+                _machine.Pause();
+            }
+            else if (_machine.State == MotionExecutorState.Paused)
+            {
+                _machine.Resume();
+            }
+            else
+            {
+                // From here on the viewport marker follows the axes, so the simulation returns to time zero.
+                StopPlaybackTimer();
+                _executor.Stop();
+                _executor.SeekToTimeMs(0.0);
+                UpdatePlayButtonText();
+                _machine.Start();
+            }
+
+            SyncMachineTimer();
+            UpdateMachineControls();
+        }
+
+        private void SyncMachineTimer()
+        {
+            if (_machine.State == MotionExecutorState.Running)
+            {
+                _machineTimer.Start();
+            }
+            else
+            {
+                _machineTimer.Stop();
+            }
+        }
+
+        private bool ConfirmOverwriteWithDialog(string message)
+        {
+            return MessageBox.Show(
+                this,
+                message + "\r\n控制器中的程序会被当前规划替换，且只写入 RAM，除非另行 SAVE。",
+                "覆盖控制器程序",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning) == DialogResult.Yes;
+        }
+
+        private void UpdateMachineControls()
+        {
+            bool active = _machine.IsActive;
+            bool connected = _service != null && _service.IsConnected;
+            bool planReady = _currentPlan != null && _currentEmit != null && _currentEmit.Success;
+            bool current = planReady && _machine.IsInstalledFor(_currentPlan, _currentEmit.ProgramText);
+
+            _leftPanel.Enabled = !active;
+            _btnInstall.Enabled = connected && planReady && !active;
+            _btnMachineRun.Enabled = connected && (active || current);
+            _btnMachineRun.Text = _machine.State == MotionExecutorState.Running
+                ? "暂停"
+                : _machine.State == MotionExecutorState.Paused ? "继续" : "运行";
+            _btnMachineStop.Enabled = active;
+            _btnPlayPause.Enabled = !active;
+            _btnResetPlay.Enabled = !active;
+            _trkTimeline.Enabled = !active;
+            _cmbSpeedMult.Enabled = !active;
+
+            string status = _machine.StatusMessage;
+            bool isError = _machine.StatusIsError;
+            if (!current && _machine.IsInstalled && !isError)
+            {
+                status = "规划或参数已变更，请重新下载校验";
+            }
+            _lblMachineStatus.Text = status;
+            _lblMachineStatus.ForeColor = isError ? ErrorRed : SystemColors.GrayText;
+            _machineToolTip.SetToolTip(
+                _lblMachineStatus,
+                isError && !string.IsNullOrEmpty(_machine.LastReadbackText)
+                    ? status + Environment.NewLine + Environment.NewLine + _machine.LastReadbackText
+                    : status);
+
+            UpdateStatusBar();
+
+            if (active != _machineWasActive)
+            {
+                _machineWasActive = active;
+                Action handler = MachineStateChanged;
+                if (handler != null)
+                {
+                    handler();
+                }
+            }
         }
 
         private void UpdateStatusBar()
@@ -943,7 +1142,12 @@ namespace UpperComputer.Ui
                 _currentPlan.Accuracy.MaxErrorMm,
                 staleTag);
 
-            if (_currentPlan.Validation.IsValid)
+            if (_machine.IsActive)
+            {
+                _lblBoundsStatus.Text = _planStale ? "实机运行中：画布变更待重新规划" : "实机运行中：规划已锁定";
+                _lblBoundsStatus.ForeColor = SystemColors.ControlText;
+            }
+            else if (_currentPlan.Validation.IsValid)
             {
                 _lblBoundsStatus.Text = "行程校验: 通过";
                 _lblBoundsStatus.ForeColor = SystemColors.ControlText;
@@ -1049,7 +1253,21 @@ namespace UpperComputer.Ui
         {
             _viewport.CurrentSample = progress.CurrentSample;
             _chart.CurrentTimeMs = progress.CurrentTimeMs;
-            SyncTimelineControls(progress.CurrentTimeMs, progress.TotalTimeMs);
+            SyncTimelineControls(progress.CurrentTimeMs, progress.TotalTimeMs, progress.CurrentSample);
+        }
+
+        private void Machine_Completed(MotionExecutionCompleted completed)
+        {
+            SyncMachineTimer();
+            if (_planStale)
+            {
+                // The canvas changed while the controller ran; show what is on it now before anything can run again.
+                Replan();
+            }
+            else
+            {
+                UpdateMachineControls();
+            }
         }
 
         private void Executor_Completed(MotionExecutionCompleted completed)
@@ -1058,7 +1276,7 @@ namespace UpperComputer.Ui
             UpdatePlayButtonText();
         }
 
-        private void SyncTimelineControls(double currentMs, double totalMs)
+        private void SyncTimelineControls(double currentMs, double totalMs, TrajectorySample sample)
         {
             if (totalMs > 0)
             {
@@ -1073,7 +1291,6 @@ namespace UpperComputer.Ui
                 _trkTimeline.Value = 0;
             }
 
-            TrajectorySample sample = _executor.GetCurrentSample();
             double speed = sample != null ? sample.SpeedMmPerSec : 0.0;
             _lblPlayReadout.Text = string.Format(
                 CultureInfo.InvariantCulture,
@@ -1163,9 +1380,23 @@ namespace UpperComputer.Ui
             }
         }
 
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape && _machine.IsActive)
+            {
+                StopMachineMotion();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            StopMachineMotion();
             StopPlaybackTimer();
+            _machineTimer.Stop();
             if (_canvas != null)
             {
                 _canvas.ShapesChanged -= Canvas_ShapesChanged;
@@ -1178,6 +1409,8 @@ namespace UpperComputer.Ui
             if (disposing)
             {
                 _playbackTimer.Dispose();
+                _machineTimer.Dispose();
+                _machineToolTip.Dispose();
             }
             base.Dispose(disposing);
         }

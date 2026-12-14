@@ -1,0 +1,672 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Threading;
+using UpperComputer.Models;
+using UpperComputer.Models.PathPlanning;
+using UpperComputer.Services.PathPlanning;
+
+namespace UpperComputer.Services
+{
+    /// <summary>
+    /// Installs a planned program in the controller, runs it, and follows the run by polling the motors.
+    /// Every member runs synchronously on the caller's thread, which must own the PcommServer transport.
+    /// </summary>
+    public sealed class PmacMotionExecutor
+    {
+        public const int PollIntervalMs = 100;
+
+        private const double StartToleranceMm = 0.05;
+        private const double EndToleranceMm = 0.05;
+        private const double SoftLimitToleranceMm = 0.05;
+
+        // A quick stop still travels through the lookahead distance, so give it this long before escalating
+        // to an abort, then this long again for the axes to settle after it.
+        private const long QuickStopGraceMs = 700;
+        private const long AbortConfirmMs = 1500;
+
+        // Idle for its longest dwell plus this long, a run that has not reached the end has stopped early.
+        private const long EarlyStopExtraMs = 1500;
+        private const int MaxConsecutiveReadFailures = 10;
+
+        private const int StopPollSleepMs = 20;
+
+        private enum StopPhase
+        {
+            None = 0,
+            QuickStop = 1,
+            Abort = 2
+        }
+
+        private readonly IPmacService _service;
+        private readonly PmacProgramInstaller _installer;
+        private readonly Func<long> _clockMs;
+
+        private MotionPlan _plan;
+        private string _programText;
+        private int _programNumber;
+        private int _coordinateSystem = 1;
+        private bool _usesRapidMoves;
+
+        private MotionExecutorState _state = MotionExecutorState.Idle;
+        private string _statusMessage = "尚未下载校验";
+        private bool _statusIsError;
+
+        private TrajectoryTracker _tracker;
+        private long _startMs;
+        private long _pausedTotalMs;
+        private long _pauseStartedMs;
+        private long? _idleSinceMs;
+        private long _earlyStopAfterMs;
+        private int _readFailures;
+        private int _lastIndex = -1;
+        private double _lastXMm;
+        private double _lastYMm;
+
+        private StopPhase _stopPhase;
+        private bool _stopEscalated;
+        private long _stopStartedMs;
+        private string _stopReply;
+
+        public event Action<MotionExecutionProgress> ProgressChanged;
+        public event Action<MotionExecutionCompleted> Completed;
+
+        public PmacMotionExecutor(IPmacService service, Func<long> clockMs = null)
+        {
+            _service = service;
+            _installer = new PmacProgramInstaller(service);
+            _clockMs = clockMs ?? ClockMs;
+        }
+
+        public MotionExecutorState State
+        {
+            get { return _state; }
+        }
+
+        /// <summary>True while the controller is executing or holding the program.</summary>
+        public bool IsActive
+        {
+            get
+            {
+                return _state == MotionExecutorState.Running || _state == MotionExecutorState.Paused;
+            }
+        }
+
+        public bool IsInstalled
+        {
+            get { return _plan != null; }
+        }
+
+        public string StatusMessage
+        {
+            get { return _statusMessage; }
+        }
+
+        public bool StatusIsError
+        {
+            get { return _statusIsError; }
+        }
+
+        /// <summary>Latest LIST PROG reply seen while installing, for diagnosing a read-back mismatch.</summary>
+        public string LastReadbackText
+        {
+            get;
+            private set;
+        }
+
+        /// <summary>
+        /// Downloads the program and verifies it by read-back. When the PROG holds a different program,
+        /// <paramref name="confirmOverwrite"/> decides whether it may be replaced.
+        /// </summary>
+        public bool Install(MotionPlan plan, string programText, Func<string, bool> confirmOverwrite)
+        {
+            if (IsActive)
+            {
+                SetStatus("程序运行中，不能重新下载", true);
+                return false;
+            }
+
+            _plan = null;
+            _programText = null;
+            ProgramInstallResult result = _installer.Install(programText, false);
+            LastReadbackText = result.ReadbackText;
+            if (result.SlotOccupied)
+            {
+                bool overwrite = confirmOverwrite != null && confirmOverwrite(result.Message);
+                if (!overwrite)
+                {
+                    SetStatus("已取消：未改写控制器中的程序", false);
+                    return false;
+                }
+
+                result = _installer.Install(programText, true);
+                LastReadbackText = result.ReadbackText;
+            }
+
+            if (result.Success)
+            {
+                _plan = plan;
+                _programText = programText;
+                _programNumber = result.ProgramNumber;
+                _coordinateSystem = result.CoordinateSystem;
+                _usesRapidMoves = HasRapidMoves(plan);
+                _state = MotionExecutorState.Idle;
+            }
+
+            SetStatus(result.Message, !result.Success);
+            return result.Success;
+        }
+
+        /// <summary>True when the controller holds this very program of this very plan.</summary>
+        public bool IsInstalledFor(MotionPlan plan, string programText)
+        {
+            return _plan != null
+                && ReferenceEquals(_plan, plan)
+                && string.Equals(_programText, programText, StringComparison.Ordinal);
+        }
+
+        public void OnConnectionChanged()
+        {
+            if (IsActive)
+            {
+                Finish(MotionExecutorState.Stopped, true, "连接状态已变化，无法继续监控程序，请现场确认");
+            }
+
+            // A reconnect may reach different buffer contents, so the program has to be verified again.
+            _plan = null;
+            _programText = null;
+        }
+
+        /// <summary>Checks that the plan can run safely from the current state, then starts the program. Returns null, or why it did not start.</summary>
+        public string Start()
+        {
+            if (IsActive)
+            {
+                return null;
+            }
+
+            double xMm;
+            double yMm;
+            string error = CheckReadyToStart(out xMm, out yMm);
+            string answer;
+            if (error == null && !_service.TrySendCommand(Command("B{0}R", _programNumber), out answer))
+            {
+                error = "启动程序失败：" + PmacCommandError.Describe(answer);
+            }
+            if (error != null)
+            {
+                SetStatus(error, true);
+                return error;
+            }
+
+            _tracker = new TrajectoryTracker(_plan.SimulatedTrajectory);
+            _startMs = Now;
+            _pausedTotalMs = 0;
+            _idleSinceMs = null;
+            _readFailures = 0;
+            _stopPhase = StopPhase.None;
+            _stopEscalated = false;
+            _lastIndex = 0;
+            _lastXMm = xMm;
+            _lastYMm = yMm;
+            _earlyStopAfterMs = LongestDwellMs(_plan) + EarlyStopExtraMs;
+            _state = MotionExecutorState.Running;
+            SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 运行中", _programNumber), false);
+            RaiseProgress();
+            return null;
+        }
+
+        /// <summary>Reads the motors once and updates progress; ends the run when the program completes, stops early, or goes unobserved.</summary>
+        public void Poll()
+        {
+            if (_state != MotionExecutorState.Running || _stopPhase != StopPhase.None)
+            {
+                return;
+            }
+
+            if (!IsConnected)
+            {
+                Finish(MotionExecutorState.Stopped, true, "连接已断开，无法继续监控程序，请现场确认");
+                return;
+            }
+
+            long now = Now;
+            double xMm;
+            double yMm;
+            bool idle;
+            if (!TryReadState(out xMm, out yMm, out idle))
+            {
+                // A run that cannot be watched must not carry on: once blind for a second, stop it.
+                if (++_readFailures >= MaxConsecutiveReadFailures)
+                {
+                    string answer;
+                    _service.TrySendCommand(Command("A"), out answer);
+                    Finish(MotionExecutorState.Stopped, true, "连续读取轴状态失败，已发送 A 中止，请现场确认");
+                }
+                return;
+            }
+            _readFailures = 0;
+            _lastXMm = xMm;
+            _lastYMm = yMm;
+
+            long elapsedMs = now - _startMs - _pausedTotalMs;
+            _lastIndex = _tracker.Advance(xMm, yMm, elapsedMs);
+            RaiseProgress();
+
+            IReadOnlyList<TrajectorySample> samples = _plan.SimulatedTrajectory;
+            TrajectorySample end = samples[samples.Count - 1];
+            bool atEnd = DistanceSquared(xMm, yMm, end.XMm, end.YMm) <= EndToleranceMm * EndToleranceMm;
+            if (atEnd && idle && elapsedMs >= end.TimeMs)
+            {
+                FinishCompleted(xMm, yMm);
+                return;
+            }
+
+            if (!idle)
+            {
+                _idleSinceMs = null;
+                return;
+            }
+
+            if (!_idleSinceMs.HasValue)
+            {
+                _idleSinceMs = now;
+            }
+            else if (now - _idleSinceMs.Value >= _earlyStopAfterMs)
+            {
+                // The controller finished sooner than the model predicted, or halted on a limit or a run-time error.
+                if (atEnd)
+                {
+                    FinishCompleted(xMm, yMm);
+                }
+                else
+                {
+                    Finish(
+                        MotionExecutorState.Stopped,
+                        true,
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "程序在到达终点前停止，轴位于 ({0:0.00}, {1:0.00}) mm，请在 Pewin32 中查看控制器状态",
+                            xMm,
+                            yMm));
+                }
+            }
+        }
+
+        /// <summary>Feed-holds the running program until Resume.</summary>
+        public void Pause()
+        {
+            if (_state != MotionExecutorState.Running || _stopPhase != StopPhase.None)
+            {
+                return;
+            }
+
+            string answer;
+            if (!_service.TrySendCommand(Command("H"), out answer))
+            {
+                SetStatus("暂停失败：" + PmacCommandError.Describe(answer), true);
+                return;
+            }
+
+            _pauseStartedMs = Now;
+            _state = MotionExecutorState.Paused;
+            SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 已暂停", _programNumber), false);
+        }
+
+        public void Resume()
+        {
+            if (_state != MotionExecutorState.Paused)
+            {
+                return;
+            }
+
+            string answer;
+            if (!_service.TrySendCommand(Command("R"), out answer))
+            {
+                SetStatus("继续失败：" + PmacCommandError.Describe(answer), true);
+                return;
+            }
+
+            _pausedTotalMs += Now - _pauseStartedMs;
+            _idleSinceMs = null;
+            _state = MotionExecutorState.Running;
+            SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 运行中", _programNumber), false);
+        }
+
+        /// <summary>Sends the first stop command and returns; PollStop settles the stop.</summary>
+        internal void BeginStop()
+        {
+            if (!IsActive)
+            {
+                return;
+            }
+
+            _stopStartedMs = Now;
+            _stopEscalated = false;
+            // A quick stop (\) decelerates along the programmed path. A held program is not moving, so it is aborted (A) at once.
+            EnterStopPhase(_state == MotionExecutorState.Paused ? StopPhase.Abort : StopPhase.QuickStop);
+        }
+
+        /// <summary>Stops the program and returns once the axes are confirmed still, or their stop could not be confirmed.</summary>
+        public void Stop()
+        {
+            if (!IsActive)
+            {
+                return;
+            }
+
+            BeginStop();
+            while (!PollStop(Now))
+            {
+                Thread.Sleep(StopPollSleepMs);
+            }
+        }
+
+        /// <summary>Checks once whether the axes have stopped; returns true once the stop is resolved.</summary>
+        internal bool PollStop(long nowMs)
+        {
+            if (_stopPhase == StopPhase.None)
+            {
+                return true;
+            }
+            if (!IsConnected)
+            {
+                Finish(MotionExecutorState.Stopped, true, "连接已断开，无法确认轴已停止，请现场确认");
+                return true;
+            }
+
+            double xMm;
+            double yMm;
+            bool idle;
+            bool read = TryReadState(out xMm, out yMm, out idle);
+            long sinceStopMs = nowMs - _stopStartedMs;
+
+            if (read && idle)
+            {
+                if (_stopPhase == StopPhase.QuickStop)
+                {
+                    // A quick-stopped program can be resumed, so it is still live in its coordinate system. The User
+                    // Manual has the host abort before it opens a program buffer, so end it now that the axes are still.
+                    if (!EnterStopPhase(StopPhase.Abort))
+                    {
+                        Finish(
+                            MotionExecutorState.Stopped,
+                            true,
+                            string.Format(
+                                CultureInfo.InvariantCulture,
+                                "轴已停止于 ({0:0.00}, {1:0.00}) mm，但结束程序的命令未被接受：{2}",
+                                xMm,
+                                yMm,
+                                PmacCommandError.Describe(_stopReply)));
+                        return true;
+                    }
+                }
+
+                Finish(
+                    MotionExecutorState.Stopped,
+                    false,
+                    string.Format(
+                        CultureInfo.InvariantCulture,
+                        "PROG {0} 已{1}，轴位于 ({2:0.00}, {3:0.00}) mm",
+                        _programNumber,
+                        _stopEscalated ? "中止" : "停止",
+                        xMm,
+                        yMm));
+                return true;
+            }
+
+            if (_stopPhase == StopPhase.QuickStop && sinceStopMs >= QuickStopGraceMs)
+            {
+                // The quick stop did not settle in time; an abort stops each motor at its Ixx15 deceleration.
+                _stopEscalated = true;
+                EnterStopPhase(StopPhase.Abort);
+            }
+
+            if (sinceStopMs >= QuickStopGraceMs + AbortConfirmMs)
+            {
+                Finish(
+                    MotionExecutorState.Stopped,
+                    true,
+                    read
+                        ? "未能确认轴已停止：已发送 A 中止，请现场确认"
+                        : "读取不到轴状态：已发送 A 中止，请现场确认");
+                return true;
+            }
+            return false;
+        }
+
+        private bool EnterStopPhase(StopPhase phase)
+        {
+            _stopPhase = phase;
+            return _service.TrySendCommand(Command(phase == StopPhase.Abort ? "A" : "\\"), out _stopReply);
+        }
+
+        private string CheckReadyToStart(out double xMm, out double yMm)
+        {
+            xMm = 0.0;
+            yMm = 0.0;
+            if (_plan == null)
+            {
+                return "尚未下载校验程序";
+            }
+            if (!IsConnected)
+            {
+                return "未连接控制器";
+            }
+            if (_plan.SimulatedTrajectory.Count == 0)
+            {
+                return "当前规划没有可跟踪的轨迹";
+            }
+
+            bool isHomed;
+            if (!PmacStageTelemetry.TryReadHomed(_service, out isHomed))
+            {
+                return "读取回零状态失败，请检查连接";
+            }
+            if (!isHomed)
+            {
+                return "尚未回零，不能运行";
+            }
+
+            bool xMoving;
+            bool yMoving;
+            bool xInPosition;
+            bool yInPosition;
+            if (!PmacStageTelemetry.TryReadPosition(_service, out xMm, out yMm)
+                || !PmacStageTelemetry.TryReadMotionFlags(_service, out xMoving, out yMoving, out xInPosition, out yInPosition))
+            {
+                return "读取轴位置或运动状态失败，请检查连接";
+            }
+            if (!IsIdle(xMoving, yMoving, xInPosition, yInPosition))
+            {
+                return "轴未处于静止状态（可能在点动或回零中），请先停止";
+            }
+
+            // The program is absolute and its first block was validated from the plan's start point, so the axes must be there.
+            GeoPoint start = (_plan.Options ?? new PathPlanningOptions()).StartPositionMm;
+            if (DistanceSquared(xMm, yMm, start.X, start.Y) > StartToleranceMm * StartToleranceMm)
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "轴位于 ({0:0.00}, {1:0.00}) mm，不在规划起点 ({2:0.##}, {3:0.##}) mm，请先「回到零点」",
+                    xMm,
+                    yMm,
+                    start.X,
+                    start.Y);
+            }
+
+            StageBounds limits = PmacStageTelemetry.ReadSoftLimits(_service);
+            if (!limits.FromController)
+            {
+                return "读取控制器软限位失败，不能运行";
+            }
+            if (Math.Abs(limits.XMinMm - _plan.ActiveBounds.XMinMm) > SoftLimitToleranceMm
+                || Math.Abs(limits.XMaxMm - _plan.ActiveBounds.XMaxMm) > SoftLimitToleranceMm
+                || Math.Abs(limits.YMinMm - _plan.ActiveBounds.YMinMm) > SoftLimitToleranceMm
+                || Math.Abs(limits.YMaxMm - _plan.ActiveBounds.YMaxMm) > SoftLimitToleranceMm)
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "控制器软限位已变为 X[{0:0.#}, {1:0.#}] Y[{2:0.#}, {3:0.#}] mm，与规划时不同，请重新规划",
+                    limits.XMinMm,
+                    limits.XMaxMm,
+                    limits.YMinMm,
+                    limits.YMaxMm);
+            }
+
+            if (_usesRapidMoves)
+            {
+                double motor1;
+                double motor2;
+                if (!PmacStageTelemetry.TryReadRapidSpeedSelect(_service, out motor1, out motor2))
+                {
+                    return "读取 I190/I290 失败，不能运行";
+                }
+                if (motor1 != 1.0 || motor2 != 1.0)
+                {
+                    return string.Format(
+                        CultureInfo.InvariantCulture,
+                        "I190/I290 = {0:0.###}/{1:0.###}：空程速度将取自点动速度而不是程序头的设定，不能运行",
+                        motor1,
+                        motor2);
+                }
+            }
+            return null;
+        }
+
+        private bool TryReadState(out double xMm, out double yMm, out bool idle)
+        {
+            bool xMoving = false;
+            bool yMoving = false;
+            bool xInPosition = false;
+            bool yInPosition = false;
+            bool read = PmacStageTelemetry.TryReadPosition(_service, out xMm, out yMm)
+                && PmacStageTelemetry.TryReadMotionFlags(_service, out xMoving, out yMoving, out xInPosition, out yInPosition);
+            idle = read && IsIdle(xMoving, yMoving, xInPosition, yInPosition);
+            return read;
+        }
+
+        private void FinishCompleted(double xMm, double yMm)
+        {
+            Finish(
+                MotionExecutorState.Completed,
+                false,
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "PROG {0} 运行完成，轴位于 ({1:0.00}, {2:0.00}) mm",
+                    _programNumber,
+                    xMm,
+                    yMm));
+        }
+
+        private void Finish(MotionExecutorState finalState, bool isError, string message)
+        {
+            _state = finalState;
+            _stopPhase = StopPhase.None;
+            SetStatus(message, isError);
+            RaiseProgress();
+
+            Action<MotionExecutionCompleted> handler = Completed;
+            if (handler != null)
+            {
+                handler(new MotionExecutionCompleted(finalState == MotionExecutorState.Completed, message));
+            }
+        }
+
+        private void RaiseProgress()
+        {
+            Action<MotionExecutionProgress> handler = ProgressChanged;
+            if (handler == null || _plan == null || _tracker == null)
+            {
+                return;
+            }
+
+            TrajectorySample matched = _plan.SimulatedTrajectory[_lastIndex];
+            TrajectorySample current = new TrajectorySample(
+                matched.TimeMs,
+                _lastXMm,
+                _lastYMm,
+                matched.VxMmPerSec,
+                matched.VyMmPerSec,
+                matched.AccelMmPerSec2,
+                matched.IsRapid,
+                matched.ContourIndex);
+            handler(new MotionExecutionProgress(
+                current.TimeMs,
+                _tracker.TotalTimeMs,
+                _lastIndex,
+                current,
+                _state));
+        }
+
+        private string Command(string suffix)
+        {
+            return "&" + _coordinateSystem.ToString(CultureInfo.InvariantCulture) + suffix;
+        }
+
+        private string Command(string suffixFormat, object arg)
+        {
+            return Command(string.Format(CultureInfo.InvariantCulture, suffixFormat, arg));
+        }
+
+        private void SetStatus(string message, bool isError)
+        {
+            _statusMessage = message;
+            _statusIsError = isError;
+        }
+
+        private bool IsConnected
+        {
+            get { return _service != null && _service.IsConnected; }
+        }
+
+        private long Now
+        {
+            get { return _clockMs(); }
+        }
+
+        private static bool IsIdle(bool xMoving, bool yMoving, bool xInPosition, bool yInPosition)
+        {
+            return !xMoving && !yMoving && xInPosition && yInPosition;
+        }
+
+        private static double DistanceSquared(double ax, double ay, double bx, double by)
+        {
+            double dx = ax - bx;
+            double dy = ay - by;
+            return dx * dx + dy * dy;
+        }
+
+        private static bool HasRapidMoves(MotionPlan plan)
+        {
+            for (int i = 0; i < plan.Blocks.Count; i++)
+            {
+                if (plan.Blocks[i].Kind == MotionBlockKind.Rapid)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static long LongestDwellMs(MotionPlan plan)
+        {
+            double longest = 0.0;
+            for (int i = 0; i < plan.Blocks.Count; i++)
+            {
+                DwellBlock dwell = plan.Blocks[i] as DwellBlock;
+                if (dwell != null && dwell.DwellTimeMs > longest)
+                {
+                    longest = dwell.DwellTimeMs;
+                }
+            }
+            return (long)longest;
+        }
+
+        private static long ClockMs()
+        {
+            return (long)(Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency * 1000.0);
+        }
+    }
+}

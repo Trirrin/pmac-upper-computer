@@ -481,6 +481,7 @@ namespace UpperComputer.Ui
 
         private void btnDisconnect_Click(object sender, EventArgs e)
         {
+            StopMachineMotion();
             if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
             {
                 _jogDebugForm.StopMotionBeforeDisconnect();
@@ -512,6 +513,11 @@ namespace UpperComputer.Ui
 
         private void OpenJogDebugForm()
         {
+            if (IsMachineBusy())
+            {
+                SetAlarm("实机程序运行中，不能点动");
+                return;
+            }
             if (_jogDebugForm == null || _jogDebugForm.IsDisposed)
             {
                 _jogDebugForm = new JogDebugForm(_service);
@@ -619,6 +625,8 @@ namespace UpperComputer.Ui
             {
                 return;
             }
+            // #nJ/ only ends a jog, so a running motion program has to be stopped first.
+            StopMachineMotion();
             if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
             {
                 _jogDebugForm.StopMotionBeforeDisconnect();
@@ -629,6 +637,32 @@ namespace UpperComputer.Ui
             SetAlarm("已停止运动");
         }
 
+        /// <summary>Stops a motion program started from the path-planning workbench and waits until the axes are confirmed still.</summary>
+        private void StopMachineMotion()
+        {
+            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
+            {
+                _pathPlanningForm.StopMachineMotion();
+            }
+        }
+
+        private bool IsMachineBusy()
+        {
+            return _pathPlanningForm != null
+                && !_pathPlanningForm.IsDisposed
+                && _pathPlanningForm.IsMachineMotionActive;
+        }
+
+        private void OnPathPlanningMachineStateChanged()
+        {
+            // While a motion program owns the axes, jogging them would collide with it.
+            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            {
+                _jogDebugForm.JogLocked = IsMachineBusy();
+            }
+            UpdateUi(_service.GetStatus());
+        }
+
         private void pathPlanningToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (_pathPlanningForm == null || _pathPlanningForm.IsDisposed)
@@ -637,6 +671,7 @@ namespace UpperComputer.Ui
                     delegate { return canvasPanel1.Shapes; },
                     _service,
                     canvasPanel1);
+                _pathPlanningForm.MachineStateChanged += OnPathPlanningMachineStateChanged;
                 _pathPlanningForm.FormClosed += delegate { _pathPlanningForm = null; };
                 _pathPlanningForm.Show(this);
                 return;
@@ -688,9 +723,12 @@ namespace UpperComputer.Ui
             {
                 RestoreGoZeroSpeedIfNeeded();
             }
-            btnHome.Enabled = connected && status.IsHomed != true;
-            btnGoZero.Enabled = connected && status.IsHomed == true && !atZero;
+            // While a motion program owns the axes, homing, returning to zero, and jogging must stay out of its way.
+            bool machineBusy = IsMachineBusy();
+            btnHome.Enabled = connected && status.IsHomed != true && !machineBusy;
+            btnGoZero.Enabled = connected && status.IsHomed == true && !atZero && !machineBusy;
             btnStop.Enabled = connected;
+            btnManualControl.Enabled = !machineBusy;
             tsslConnection.Text = status.ConnectionText;
             lblPos.Text = status.PosX.HasValue && status.PosY.HasValue
                 ? string.Format("X={0:F2}  Y={1:F2}", status.PosX.Value, status.PosY.Value)

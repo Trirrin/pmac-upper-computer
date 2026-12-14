@@ -13,7 +13,7 @@ namespace UpperComputer.Tests.Ui
     [STATestClass]
     public class JogDebugFormTests
     {
-        private static void TriggerActivated(Form form)
+        internal static void TriggerActivated(Form form)
         {
             MethodInfo m = typeof(Form).GetMethod("OnActivated", BindingFlags.Instance | BindingFlags.NonPublic);
             m.Invoke(form, new object[] { EventArgs.Empty });
@@ -25,7 +25,7 @@ namespace UpperComputer.Tests.Ui
             m.Invoke(form, new object[] { EventArgs.Empty });
         }
 
-        private static bool SendCmdKey(Form form, Keys keyData)
+        internal static bool SendCmdKey(Form form, Keys keyData)
         {
             MethodInfo m = typeof(Control).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic);
             Message msg = new Message

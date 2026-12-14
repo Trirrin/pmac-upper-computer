@@ -20,6 +20,9 @@ namespace UpperComputer.Tests.Helpers
 
         public Func<string, string> CommandHandler { get; set; }
 
+        /// <summary>Commands the controller refuses, answered the way PMAC reports a command error with I6=1.</summary>
+        public HashSet<string> RejectedCommands { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         public bool Connect()
         {
             IsConnected = ConnectResult;
@@ -43,6 +46,23 @@ namespace UpperComputer.Tests.Helpers
                 return CommandHandler(command);
             }
             return string.Empty;
+        }
+
+        public bool TrySendCommand(string command, out string answer)
+        {
+            if (!IsConnected)
+            {
+                answer = "ERR: 未连接";
+                return false;
+            }
+            SentCommands.Add(command);
+            if (RejectedCommands.Contains(command))
+            {
+                answer = "\aERR003\r\n";
+                return false;
+            }
+            answer = CommandHandler != null ? CommandHandler(command) : string.Empty;
+            return PmacPcommService.IsCleanAck(unchecked((int)0x80000000), answer);
         }
 
         public string ReadVariable(string variable)

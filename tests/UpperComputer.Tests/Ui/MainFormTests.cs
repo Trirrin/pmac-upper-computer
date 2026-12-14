@@ -172,7 +172,7 @@ namespace UpperComputer.Tests.Ui
             }
         }
 
-        private static Button FindButton(Control root, string text)
+        internal static Button FindButton(Control root, string text)
         {
             foreach (Control child in root.Controls)
             {

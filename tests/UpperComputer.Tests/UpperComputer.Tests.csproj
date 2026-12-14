@@ -60,6 +60,7 @@
   <ItemGroup>
     <Compile Include="Helpers\CadTestFixtures.cs" />
     <Compile Include="Helpers\FakePmacService.cs" />
+    <Compile Include="Helpers\FakePmacController.cs" />
     <Compile Include="Helpers\TestCanvas.cs" />
     <Compile Include="Helpers\TestMainForm.cs" />
     <Compile Include="Helpers\SampleRepository.cs" />
@@ -70,6 +71,9 @@
     <Compile Include="Services\GeometryAdvisorTests.cs" />
     <Compile Include="Services\JogControllerTests.cs" />
     <Compile Include="Services\PmacServiceTests.cs" />
+    <Compile Include="Services\PmacReplyTests.cs" />
+    <Compile Include="Services\PmacMotionExecutorTests.cs" />
+    <Compile Include="Services\TrajectoryTrackerTests.cs" />
     <Compile Include="Services\ShapeBuilderTests.cs" />
     <Compile Include="Services\ShapeFileTests.cs" />
     <Compile Include="Services\ShapeTransformTests.cs" />
@@ -78,13 +82,16 @@
     <Compile Include="Services\PathPlanning\InterpolationStrategiesTests.cs" />
     <Compile Include="Services\PathPlanning\BoundsAndPmacEmitterTests.cs" />
     <Compile Include="Services\PathPlanning\TrajectoryComparerAndStreamingTests.cs" />
+    <Compile Include="Services\PathPlanning\PmacProgramInstallerTests.cs" />
     <Compile Include="Ui\CanvasDrawingTests.cs" />
     <Compile Include="Ui\CanvasSnapTests.cs" />
     <Compile Include="Ui\CanvasViewAndRenderingTests.cs" />
     <Compile Include="Ui\CoordinateInputPanelTests.cs" />
     <Compile Include="Ui\JogDebugFormTests.cs" />
     <Compile Include="Ui\MainFormTests.cs" />
+    <Compile Include="Ui\MainFormMachineRunTests.cs" />
     <Compile Include="Ui\PathPlanningFormTests.cs" />
+    <Compile Include="Ui\PathPlanningMachineTests.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

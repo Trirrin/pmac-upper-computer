@@ -27,6 +27,7 @@ namespace UpperComputer.Ui
         private readonly Label _lblHint;
 
         private bool _isWindowActive;
+        private bool _jogLocked;
         private bool _polling;
         private int _pollsSinceLimitsRefresh;
 
@@ -174,6 +175,21 @@ namespace UpperComputer.Ui
         internal Button StopButton { get { return _btnStop; } }
         internal bool IsJogMoving { get { return _controller.IsMoving; } }
         internal bool IsKeyboardJogArmed { get { return _isWindowActive && !IsSpeedInputFocused(); } }
+
+        /// <summary>Set while a motion program owns the axes: arrow keys no longer jog, Esc still stops.</summary>
+        public bool JogLocked
+        {
+            get { return _jogLocked; }
+            set
+            {
+                _jogLocked = value;
+                if (value)
+                {
+                    _controller.StopAll(false);
+                }
+                UpdateVisualState();
+            }
+        }
 
         public void StopMotionBeforeDisconnect()
         {
@@ -326,6 +342,11 @@ namespace UpperComputer.Ui
                 return true;
             }
 
+            if (_jogLocked)
+            {
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
+
             if (IsSpeedInputFocused())
             {
                 if (keyCode == Keys.Enter)
@@ -419,6 +440,11 @@ namespace UpperComputer.Ui
                 _lblFocusState.Text = "键盘: 未连接";
                 _lblFocusState.ForeColor = SystemColors.GrayText;
             }
+            else if (_jogLocked)
+            {
+                _lblFocusState.Text = "键盘: 实机程序运行中，已锁定";
+                _lblFocusState.ForeColor = SystemColors.GrayText;
+            }
             else if (IsSpeedInputFocused())
             {
                 _lblFocusState.Text = "键盘: 编辑速度中（按 Enter 或点地图区恢复）";
@@ -436,7 +462,7 @@ namespace UpperComputer.Ui
             }
 
             _stageMap.IsConnected = connected;
-            _stageMap.KeyboardActive = connected && armed;
+            _stageMap.KeyboardActive = connected && armed && !_jogLocked;
             _stageMap.ActiveX = _controller.XDirection;
             _stageMap.ActiveY = _controller.YDirection;
 

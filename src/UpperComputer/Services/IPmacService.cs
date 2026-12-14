@@ -13,6 +13,12 @@ namespace UpperComputer.Services
 
         string SendCommand(string command);
 
+        /// <summary>
+        /// Sends one on-line command and reports whether the controller accepted it.
+        /// <paramref name="answer"/> carries the reply, or the reason the exchange failed.
+        /// </summary>
+        bool TrySendCommand(string command, out string answer);
+
         /// <summary>Reads an I/M/P variable.</summary>
         string ReadVariable(string variable);
 

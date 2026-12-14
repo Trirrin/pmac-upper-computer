@@ -8,6 +8,9 @@ namespace UpperComputer.Services
     /// <summary>Reads X/Y motor positions and soft travel limits from PMAC via IPmacService.</summary>
     public static class PmacStageTelemetry
     {
+        private static readonly string[] MotionFlagNames = { "M137", "M237", "M140", "M240" };
+        private static readonly string[] RapidSpeedSelectNames = { "I190", "I290" };
+
         public static bool IsErrorResponse(string response)
         {
             return response != null
@@ -165,6 +168,83 @@ namespace UpperComputer.Services
             double yMaxMm = yValid ? yMaxCounts / StageBounds.CountsPerMm : fallback.YMaxMm;
 
             return new StageBounds(xMinMm, xMaxMm, yMinMm, yMaxMm, xValid && yValid);
+        }
+
+        /// <summary>
+        /// Reads the X/Y motion flags. M137/M237 read 1 while an axis is moving and 0 at rest; M140/M240
+        /// (in position) read 1 at rest and 0 while moving (Clipper trace of 2026-12-14).
+        /// </summary>
+        public static bool TryReadMotionFlags(
+            IPmacService service,
+            out bool xMoving,
+            out bool yMoving,
+            out bool xInPosition,
+            out bool yInPosition)
+        {
+            double[] values;
+            if (!TryReadValues(service, MotionFlagNames, out values))
+            {
+                xMoving = false;
+                yMoving = false;
+                xInPosition = false;
+                yInPosition = false;
+                return false;
+            }
+
+            xMoving = values[0] != 0.0;
+            yMoving = values[1] != 0.0;
+            xInPosition = values[2] != 0.0;
+            yInPosition = values[3] != 0.0;
+            return true;
+        }
+
+        /// <summary>
+        /// Reads the motor rapid-speed selectors I190/I290. At 1 a RAPID move takes its speed from I116/I216,
+        /// which the program header writes; at 0 it takes the jog speed I122/I222 instead (SRM, Ixx16).
+        /// </summary>
+        public static bool TryReadRapidSpeedSelect(IPmacService service, out double motor1, out double motor2)
+        {
+            double[] values;
+            if (!TryReadValues(service, RapidSpeedSelectNames, out values))
+            {
+                motor1 = 0.0;
+                motor2 = 0.0;
+                return false;
+            }
+
+            motor1 = values[0];
+            motor2 = values[1];
+            return true;
+        }
+
+        private static bool TryReadValues(IPmacService service, string[] names, out double[] values)
+        {
+            values = null;
+            if (service == null || !service.IsConnected)
+            {
+                return false;
+            }
+
+            double[] batch;
+            if (TryParseBatch(service.ReadVariable(string.Join(" ", names)), names.Length, out batch))
+            {
+                values = batch;
+                return true;
+            }
+
+            double[] singles = new double[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                double value;
+                if (!TryParseSingle(service.ReadVariable(names[i]), out value))
+                {
+                    return false;
+                }
+                singles[i] = value;
+            }
+
+            values = singles;
+            return true;
         }
 
         private static bool TryParseBatch(string response, int expectedCount, out double[] values)

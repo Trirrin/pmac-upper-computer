@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using UpperComputer.Services.PathPlanning;
+using UpperComputer.Tests.Helpers;
+
+namespace UpperComputer.Tests.Services.PathPlanning
+{
+    [TestClass]
+    public class PmacProgramInstallerTests
+    {
+        private const string Program =
+            "; UpperComputer Motion Program (ASCII)\r\n" +
+            "\r\n" +
+            "CLOSE\r\n" +
+            "&1\r\n" +
+            "UNDEFINE ALL\r\n" +
+            "#1->1000X\r\n" +
+            "#2->1000Y\r\n" +
+            "I42=0\r\n" +
+            "OPEN PROG 10 CLEAR\r\n" +
+            "ABS\r\n" +
+            "INC(R)\r\n" +
+            "FRAX(X,Y)\r\n" +
+            "LINEAR\r\n" +
+            "F 25\r\n" +
+            "X 10.5 Y -3\r\n" +
+            "DWELL 0\r\n" +
+            "CLOSE\r\n";
+
+        private static readonly string[] Statements =
+        {
+            "CLOSE", "&1", "UNDEFINE ALL", "#1->1000X", "#2->1000Y", "I42=0", "OPEN PROG 10 CLEAR",
+            "ABS", "INC(R)", "FRAX(X,Y)", "LINEAR", "F 25", "X 10.5 Y -3", "DWELL 0", "CLOSE"
+        };
+
+        private static readonly string[] Body =
+        {
+            "ABS", "INC(R)", "FRAX(X,Y)", "LINEAR", "F 25", "X 10.5 Y -3", "DWELL 0"
+        };
+
+        [TestMethod]
+        public void Parse_SkipsBlankAndCommentLinesAndKeepsSourceLineNumbers()
+        {
+            IReadOnlyList<ProgramStatement> statements = PmacProgramText.Parse(Program).Statements;
+
+            CollectionAssert.AreEqual(Statements, statements.Select(s => s.Text).ToArray());
+            Assert.AreEqual(3, statements[0].LineNumber);
+            Assert.AreEqual(17, statements[statements.Count - 1].LineNumber);
+            Assert.IsEmpty(PmacProgramText.Parse(null).Statements);
+            Assert.IsEmpty(PmacProgramText.Parse("\r\n; comment\r\n  \r\n").Statements);
+        }
+
+        [TestMethod]
+        public void Parse_SeparatesTheHeaderFromTheStatementsStoredInTheBuffer()
+        {
+            ProgramStructure structure = PmacProgramText.Parse(Program);
+
+            Assert.IsTrue(structure.IsValid, structure.Error);
+            Assert.AreEqual(10, structure.ProgramNumber);
+            Assert.AreEqual(1, structure.CoordinateSystem);
+            Assert.AreEqual(6, structure.OpenIndex);
+            CollectionAssert.AreEqual(Body, structure.Body.Select(s => s.Text).ToArray());
+            Assert.AreEqual("ABSINC(R)FRAX(X,Y)LINEARF25X10.5Y-3DWELL0", PmacProgramText.CanonicalBody(structure));
+        }
+
+        [TestMethod]
+        public void Parse_FollowsTheSelectedCoordinateSystemAndTheFirstClose()
+        {
+            ProgramStructure structure = PmacProgramText.Parse("&3\r\nOPEN PROG 5 CLEAR\r\nX 1\r\nCLOSE\r\n#1J/\r\n");
+
+            Assert.IsTrue(structure.IsValid, structure.Error);
+            Assert.AreEqual(3, structure.CoordinateSystem);
+            Assert.AreEqual(5, structure.ProgramNumber);
+            CollectionAssert.AreEqual(new[] { "X 1" }, structure.Body.Select(s => s.Text).ToArray());
+        }
+
+        [TestMethod]
+        public void Parse_WithoutOpenProgOrClose_IsInvalid()
+        {
+            ProgramStructure noOpen = PmacProgramText.Parse("CLOSE\r\n&1\r\n");
+            Assert.IsFalse(noOpen.IsValid);
+            StringAssert.Contains(noOpen.Error, "OPEN PROG");
+
+            ProgramStructure noClose = PmacProgramText.Parse("OPEN PROG 1 CLEAR\r\nABS\r\n");
+            Assert.IsFalse(noClose.IsValid);
+            StringAssert.Contains(noClose.Error, "CLOSE");
+        }
+
+        [TestMethod]
+        public void Canonicalize_IgnoresWhitespaceCaseAndControlCharacters()
+        {
+            Assert.AreEqual("X10Y-3", PmacProgramText.Canonicalize("x 10\r\nY -3\t"));
+            Assert.AreEqual(string.Empty, PmacProgramText.Canonicalize(null));
+        }
+
+        [TestMethod]
+        public void DescribeMismatch_NamesTheStatementWhereTheReadBackFirstDiffers()
+        {
+            IReadOnlyList<ProgramStatement> body = PmacProgramText.Parse(Program).Body;
+            string expected = PmacProgramText.CanonicalBody(PmacProgramText.Parse(Program));
+
+            string changed = PmacProgramText.DescribeMismatch(expected, "ABSINC(R)FRAX(X,Y)LINEARF25X99Y-3DWELL0", body);
+            StringAssert.Contains(changed, "自第 6 个语句「X 10.5 Y -3」起：应为 …10.5Y-3DWELL0…，实为 …99Y-3DWELL0…");
+
+            StringAssert.Contains(PmacProgramText.DescribeMismatch(expected, string.Empty, body), "回读内容为空");
+            StringAssert.Contains(PmacProgramText.DescribeMismatch(expected, expected + "ENDPROG", body), "多出");
+            StringAssert.Contains(PmacProgramText.DescribeMismatch(expected, "ABSINC(R)", body), "（结束）");
+        }
+
+        [TestMethod]
+        public void Install_EntersTheStatementsInOrderWithoutCommentsAndReadsThemBack()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsTrue(result.Success, result.Message);
+            Assert.AreEqual(10, result.ProgramNumber);
+            Assert.AreEqual(1, result.CoordinateSystem);
+            StringAssert.Contains(result.Message, "7 条语句");
+            StringAssert.Contains(result.Message, "已下载");
+
+            List<string> expected = new List<string> { "LIST PROG 10" };
+            expected.AddRange(Statements);
+            expected.Add("LIST PROG 10");
+            CollectionAssert.AreEqual(expected, service.SentCommands);
+            CollectionAssert.AreEqual(Body, controller.GetProgram(10));
+        }
+
+        [TestMethod]
+        public void Install_WhenTheSlotAlreadyHoldsThisProgram_DoesNotEnterItAgain()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            new FakePmacController(service);
+            PmacProgramInstaller installer = new PmacProgramInstaller(service);
+            Assert.IsTrue(installer.Install(Program, false).Success);
+            service.SentCommands.Clear();
+
+            ProgramInstallResult again = installer.Install(Program, false);
+
+            Assert.IsTrue(again.Success, again.Message);
+            StringAssert.Contains(again.Message, "未重新下载");
+            CollectionAssert.AreEqual(new[] { "LIST PROG 10" }, service.SentCommands);
+        }
+
+        [TestMethod]
+        public void Install_WhenAnotherProgramOccupiesTheSlot_RequiresPermissionToReplaceIt()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.SetProgram(10, "RAPID", "X 5 Y 5");
+            PmacProgramInstaller installer = new PmacProgramInstaller(service);
+
+            ProgramInstallResult refused = installer.Install(Program, false);
+
+            Assert.IsFalse(refused.Success);
+            Assert.IsTrue(refused.SlotOccupied);
+            StringAssert.Contains(refused.Message, "PROG 10");
+            StringAssert.Contains(refused.Message, "2 行");
+            CollectionAssert.AreEqual(new[] { "LIST PROG 10" }, service.SentCommands);
+            CollectionAssert.AreEqual(new[] { "RAPID", "X 5 Y 5" }, controller.GetProgram(10));
+
+            ProgramInstallResult replaced = installer.Install(Program, true);
+
+            Assert.IsTrue(replaced.Success, replaced.Message);
+            CollectionAssert.AreEqual(Body, controller.GetProgram(10));
+        }
+
+        [TestMethod]
+        public void Install_TreatsListingLayoutDifferencesAsTheSameProgram()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.ListingTransform = listed => listed.ToLowerInvariant().Replace(" ", string.Empty);
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsTrue(result.Success, result.Message);
+        }
+
+        [TestMethod]
+        public void Install_WhenAStatementIsRejected_ClearsTheBufferAndReportsTheLine()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.RejectedStatement = "X 10.5 Y -3";
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains(result.Message, "第 15 行");
+            StringAssert.Contains(result.Message, "X 10.5 Y -3");
+            StringAssert.Contains(result.Message, "ERR003");
+            StringAssert.Contains(result.Message, "已清空 PROG 10");
+
+            List<string> statements = Statements.Take(12).ToList();
+            statements.Add("X 10.5 Y -3");
+            List<string> expected = new List<string> { "LIST PROG 10" };
+            expected.AddRange(statements);
+            expected.AddRange(new[] { "CLOSE", "OPEN PROG 10 CLEAR", "CLOSE" });
+            CollectionAssert.AreEqual(expected, service.SentCommands);
+            Assert.IsEmpty(controller.GetProgram(10));
+        }
+
+        [TestMethod]
+        public void Install_WhenAHeaderStatementIsRejected_ReportsTheLineWithoutOpeningTheBuffer()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.RejectedStatement = "UNDEFINE ALL";
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains(result.Message, "第 5 行");
+            StringAssert.Contains(result.Message, "PROG 未改动");
+            Assert.IsFalse(service.SentCommands.Contains("OPEN PROG 10 CLEAR"));
+            Assert.IsNull(controller.GetProgram(10));
+            Assert.AreEqual("CLOSE", service.SentCommands[service.SentCommands.Count - 1]);
+        }
+
+        [TestMethod]
+        public void Install_WhenTheReadBackDiffers_FailsAndKeepsTheListing()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.ListingTransform = listed => listed.Replace("X 10.5", "X 99");
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            Assert.IsFalse(result.SlotOccupied);
+            StringAssert.Contains(result.Message, "第 6 个语句");
+            StringAssert.Contains(result.ReadbackText, "X 99");
+        }
+
+        [TestMethod]
+        public void Install_WhenDisconnectedOrWhileMoving_EntersNothing()
+        {
+            FakePmacService service = new FakePmacService();
+            PmacProgramInstaller installer = new PmacProgramInstaller(service);
+
+            ProgramInstallResult offline = installer.Install(Program, false);
+
+            Assert.IsFalse(offline.Success);
+            Assert.AreEqual("未连接控制器", offline.Message);
+            Assert.IsEmpty(service.SentCommands);
+
+            FakeStage.SetStage(service, 0, 0);
+            FakeStage.SetMoving(service, true);
+            ProgramInstallResult moving = installer.Install(Program, false);
+
+            Assert.IsFalse(moving.Success);
+            StringAssert.Contains(moving.Message, "轴正在运动");
+            Assert.IsEmpty(service.SentCommands);
+        }
+
+        [TestMethod]
+        public void Install_WhenTheSlotCannotBeListed_ReportsTheControllerError()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.ListErrorReply = "\aERR015\r\n";
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains(result.Message, "读取 PROG 10 失败");
+            StringAssert.Contains(result.Message, "ERR015");
+            Assert.IsFalse(service.SentCommands.Contains("OPEN PROG 10 CLEAR"));
+        }
+
+        [TestMethod]
+        public void Install_WithoutAProgramBufferEntry_ReportsTheTextProblem()
+        {
+            FakePmacService service = new FakePmacService { IsConnected = true };
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install("CLOSE\r\n&1\r\n", false);
+
+            Assert.IsFalse(result.Success);
+            StringAssert.Contains(result.Message, "OPEN PROG");
+            Assert.IsEmpty(service.SentCommands);
+        }
+    }
+}

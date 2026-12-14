@@ -101,6 +101,8 @@
     <Compile Include="Services\IPmacService.cs" />
     <Compile Include="Services\PmacPcommService.cs" />
     <Compile Include="Services\PmacStageTelemetry.cs" />
+    <Compile Include="Services\PmacCommandError.cs" />
+    <Compile Include="Services\PmacMotionExecutor.cs" />
     <Compile Include="Services\JogController.cs" />
     <Compile Include="Services\ICadParser.cs" />
     <Compile Include="Services\CadFileParser.cs" />
@@ -128,6 +130,9 @@
     <Compile Include="Services\PathPlanning\PathBoundsValidator.cs" />
     <Compile Include="Services\PathPlanning\ITrajectoryComparer.cs" />
     <Compile Include="Services\PathPlanning\IMotionProgramEmitter.cs" />
+    <Compile Include="Services\PathPlanning\PmacProgramText.cs" />
+    <Compile Include="Services\PathPlanning\PmacProgramInstaller.cs" />
+    <Compile Include="Services\PathPlanning\TrajectoryTracker.cs" />
     <Compile Include="Services\PathPlanning\IMotionExecutor.cs" />
     <Compile Include="Services\PathPlanning\IStreamingPathPlanner.cs" />
     <Compile Include="Services\PathPlanning\PathPlanningPipeline.cs" />
