@@ -190,7 +190,7 @@ namespace UpperComputer.Tests.Ui
                 Application.DoEvents();
                 Assert.AreEqual(0, form.CodeTextBox.SelectionLength, "The read-only code view must not open with the whole program selected.");
                 Assert.Contains("7-bit ASCII 校验通过", form.CodeStatusLabel.Text);
-                Assert.Contains("I192=0", form.CodeTextBox.Text);
+                Assert.Contains("I5192=0", form.CodeTextBox.Text);
 
                 // Time-division with a 4 ms cycle: a hardware risk warning, shown but not blocking export.
                 form.StrategyCombo.SelectedIndex = 3;

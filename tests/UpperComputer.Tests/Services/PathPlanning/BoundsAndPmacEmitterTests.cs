@@ -155,13 +155,13 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsFalse(plan.RequiresBlendDisable);
             Assert.Contains("TA 10", emit.ProgramText);
             Assert.Contains("TS 5", emit.ProgramText);
-            Assert.Contains("I192=0", emit.ProgramText);
-            Assert.DoesNotContain("I192=1", emit.ProgramText);
+            Assert.Contains("I5192=0", emit.ProgramText);
+            Assert.DoesNotContain("I5192=1", emit.ProgramText);
             Assert.IsEmpty(PmacProgramValidator.Validate(emit.ProgramText, opt.Emit));
         }
 
         [TestMethod]
-        public void PmacProgramEmitter_PointByPoint_DisablesBlendingForTheRunAndRestoresItAtTheEnd()
+        public void PmacProgramEmitter_PointByPoint_DisablesBlendingBeforeTheRunAndRestoresItAtTheEnd()
         {
             List<GeoShape> shapes = new List<GeoShape>
             {
@@ -185,16 +185,84 @@ namespace UpperComputer.Tests.Services.PathPlanning
                 .ToArray();
             int openProg = Array.FindIndex(lines, l => l.StartsWith("OPEN PROG", StringComparison.OrdinalIgnoreCase));
             int close = Array.FindLastIndex(lines, l => l.Equals("CLOSE", StringComparison.OrdinalIgnoreCase));
-            int enable = Array.FindIndex(lines, l => l == "I192=1");
-            int restore = Array.FindLastIndex(lines, l => l == "I192=0");
+            int enable = Array.FindIndex(lines, l => l == "I5192=1");
+            int restore = Array.FindLastIndex(lines, l => l == "I5192=0");
 
             // TA 5 / TS 2: an exact-stop 10 ms block needs 2*TA <= TM (User Manual p.276).
             Assert.Contains("TA 5", emit.ProgramText);
             Assert.Contains("TS 2", emit.ProgramText);
-            Assert.IsTrue(enable > openProg && enable < close, "Blend disable must be set inside the program so it takes effect when the program runs.");
-            Assert.IsTrue(restore > enable && restore < close, "Blending must be restored at the end of the program.");
+            // SRM, Isx92: the setting is only acted on when R or S starts the program, so it has to be in the
+            // setup that is entered before the run, not in the program itself.
+            Assert.IsTrue(enable >= 0 && enable < openProg, "Blend disable must be set by the setup, before the program opens.");
+            Assert.AreEqual(1, lines.Count(l => l == "I5192=1"), "The program body must not set it again.");
+            Assert.IsTrue(restore > openProg && restore < close, "Blending must be restored at the end of the program.");
             Assert.AreEqual("DWELL 0", lines[restore - 1]);
             Assert.IsEmpty(PmacProgramValidator.Validate(emit.ProgramText, opt.Emit));
+        }
+
+        [TestMethod]
+        public void PmacProgramEmitter_BlendSetting_AddressesTheCoordinateSystemNotMotor1()
+        {
+            // SRM, I-variable map: system 1's I-variables are I5100-I5199, so its blend disable (Isx92) is I5192.
+            // I192 is motor 1's Ixx92, the jog move calculation time, which the SRM says must not be 0.
+            List<GeoShape> shapes = new List<GeoShape>
+            {
+                new CircleShape { Center = new GeoPoint(50, 50), Radius = 12 }
+            };
+            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
+
+            foreach (string strategyId in new[] { "pmac-linear-circle", "self-point-by-point" })
+            {
+                PathPlanningOptions opt = new PathPlanningOptions { StrategyId = strategyId, PulseStepMm = 0.25 };
+                MotionPlan plan = pipeline.Plan(shapes, Bounds, opt);
+                ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, opt.Emit);
+
+                Assert.IsTrue(emit.Success, strategyId + ": " + string.Join("; ", emit.Errors));
+                Assert.IsEmpty(
+                    emit.ProgramText.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("I192", StringComparison.Ordinal)).ToList(),
+                    strategyId + " must not write motor 1's Ixx92.");
+                Assert.Contains(plan.RequiresBlendDisable ? "I5192=1" : "I5192=0", emit.ProgramText);
+            }
+        }
+
+        [TestMethod]
+        public void PmacProgramEmitter_BlendSetting_FollowsTheCoordinateSystemAddressMap()
+        {
+            // Systems 1-9 live at I5xnn, systems 10-16 at I6(x-10)nn.
+            List<GeoShape> shapes = new List<GeoShape>
+            {
+                new LineShape { Start = new GeoPoint(20, 20), End = new GeoPoint(80, 20) }
+            };
+            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
+
+            foreach (var pair in new[] { new KeyValuePair<int, string>(7, "I5792=0"), new KeyValuePair<int, string>(12, "I6292=0") })
+            {
+                MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions());
+                ProgramEmitResult emit = new PmacProgramEmitter().Emit(
+                    plan,
+                    new PmacEmitOptions { CoordinateSystem = pair.Key });
+
+                Assert.IsTrue(emit.Success, pair.Value + ": " + string.Join("; ", emit.Errors));
+                Assert.Contains(pair.Value, emit.ProgramText);
+            }
+        }
+
+        [TestMethod]
+        public void PmacProgramEmitter_StrategyNeedingExactStops_IsRefusedWithoutTheSetupHeader()
+        {
+            // Nothing that runs before the program starts would be left to disable blending.
+            List<GeoShape> shapes = new List<GeoShape>
+            {
+                new CircleShape { Center = new GeoPoint(50, 50), Radius = 12 }
+            };
+            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
+            MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions { StrategyId = "self-point-by-point", PulseStepMm = 0.25 });
+
+            ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, new PmacEmitOptions { EmitSetupHeader = false });
+
+            Assert.IsFalse(emit.Success);
+            Assert.IsNull(emit.ProgramText);
+            Assert.IsTrue(emit.Errors.Any(e => e.Contains("Isx92")), string.Join("; ", emit.Errors));
         }
 
         [TestMethod]
@@ -202,9 +270,9 @@ namespace UpperComputer.Tests.Services.PathPlanning
         {
             Func<string, string> build = ta => string.Join("\r\n", new[]
             {
-                "CLOSE", "&1", "UNDEFINE ALL", "#1->1000X", "#2->1000Y", "I42=0", "I5190=1000", "I5113=10",
+                "CLOSE", "&1", "UNDEFINE ALL", "#1->1000X", "#2->1000Y", "I42=0", "I5190=1000", "I5113=10", "I5192=0",
                 "OPEN PROG 10 CLEAR", "ABS", "INC(R)", "FRAX(X,Y)", "NORMAL K-1",
-                "TA " + ta, "TS 50", "F 25", "I192=0",
+                "TA " + ta, "TS 50", "F 25",
                 "RAPID", "X 0 Y 0", "DWELL 0",
                 "LINEAR", "TM 10", "X 10 Y 0", "DWELL 0",
                 "CLOSE"

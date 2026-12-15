@@ -86,6 +86,13 @@ namespace UpperComputer.Services.PathPlanning
             if (emitOpt.ProgramNumber < 1) emitOpt.ProgramNumber = 1;
             if (emitOpt.CoordinateSystem < 1) emitOpt.CoordinateSystem = 1;
 
+            bool blendDisable = plan.RequiresBlendDisable;
+            if (blendDisable && !emitOpt.EmitSetupHeader)
+            {
+                errors.Add("This strategy stops exactly on every block, which needs move blending disabled (Isx92) before the program starts; emit the setup header (EmitSetupHeader).");
+                return new ProgramEmitResult(false, null, errors);
+            }
+
             PathPlanningOptions planOpt = plan.Options ?? new PathPlanningOptions();
             StageBounds bounds = plan.ActiveBounds ?? StageBounds.DefaultSoftLimits;
 
@@ -139,6 +146,15 @@ namespace UpperComputer.Services.PathPlanning
                 sb.AppendLine();
                 sb.AppendFormat(CultureInfo.InvariantCulture, "I217={0}", FormatNum(accelCtsPerMs2));
                 sb.AppendLine();
+
+                // SRM: Isx92 is only acted on when R or S starts a program, so it goes in the setup before the run.
+                // Every program sets it, so an aborted exact-stop run cannot leak the setting into the next one.
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "{0}={1}",
+                    CoordinateSystemIVariable(emitOpt.CoordinateSystem, 92),
+                    blendDisable ? 1 : 0);
+                sb.AppendLine();
             }
 
             sb.AppendFormat(CultureInfo.InvariantCulture, "OPEN PROG {0} CLEAR", emitOpt.ProgramNumber);
@@ -173,12 +189,6 @@ namespace UpperComputer.Services.PathPlanning
             sb.AppendFormat(CultureInfo.InvariantCulture, "TS {0}", sCurveTimeMs);
             sb.AppendLine();
             sb.AppendFormat(CultureInfo.InvariantCulture, "F {0}", FormatNum(planOpt.FeedrateMmPerSec));
-            sb.AppendLine();
-
-            // Isx92 = Move Blend Disable (User Manual p.325). Staircase steps must stop exactly on every block;
-            // every generated program sets it explicitly so a previously aborted run cannot leak its setting.
-            bool blendDisable = plan.RequiresBlendDisable;
-            sb.AppendFormat(CultureInfo.InvariantCulture, "I{0}92={1}", emitOpt.CoordinateSystem, blendDisable ? 1 : 0);
             sb.AppendLine();
 
             ActivePmacMode mode = ActivePmacMode.None;
@@ -358,7 +368,11 @@ namespace UpperComputer.Services.PathPlanning
 
             if (blendDisable)
             {
-                sb.AppendFormat(CultureInfo.InvariantCulture, "I{0}92=0", emitOpt.CoordinateSystem);
+                // A run that reaches the end leaves blending on for whatever runs next.
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "{0}=0",
+                    CoordinateSystemIVariable(emitOpt.CoordinateSystem, 92));
                 sb.AppendLine();
             }
 
@@ -384,6 +398,27 @@ namespace UpperComputer.Services.PathPlanning
             }
 
             return new ProgramEmitResult(true, text, new string[0]);
+        }
+
+        /// <summary>
+        /// Address of I-variable <paramref name="number"/> of coordinate system <paramref name="coordinateSystem"/>:
+        /// I5xnn for systems 1-9, I6(x-10)nn for 10-16 (SRM, I-variable map). I192 would be motor 1's Ixx92.
+        /// </summary>
+        private static string CoordinateSystemIVariable(int coordinateSystem, int number)
+        {
+            if (coordinateSystem < 1 || coordinateSystem > 16)
+            {
+                throw new ArgumentOutOfRangeException(
+                    "coordinateSystem",
+                    coordinateSystem,
+                    "Turbo PMAC has coordinate systems 1 to 16.");
+            }
+
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                coordinateSystem <= 9 ? "I5{0}{1:00}" : "I6{0}{1:00}",
+                coordinateSystem <= 9 ? coordinateSystem : coordinateSystem - 10,
+                number);
         }
 
         private static double? ShortestTimedLinearBlockMs(MotionPlan plan)

@@ -8,7 +8,7 @@ namespace UpperComputer.Services.PathPlanning
     {
         public bool SupportsPreCompensation { get; }
 
-        /// <summary>Blocks must run as exact-stop moves (staircase steps), so the emitted program disables move blending (Isx92) while it runs.</summary>
+        /// <summary>Blocks must run as exact-stop moves (staircase steps), so the emitted setup disables move blending (Isx92) for the run.</summary>
         public bool RequiresBlendDisable { get; }
 
         public InterpolationCapabilities(bool supportsPreCompensation, bool requiresBlendDisable = false)
