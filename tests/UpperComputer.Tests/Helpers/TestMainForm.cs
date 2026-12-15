@@ -4,19 +4,39 @@ using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
 using UpperComputer.Services;
+using UpperComputer.Services.PathPlanning;
 using UpperComputer.Ui;
 
 namespace UpperComputer.Tests.Helpers
 {
     internal sealed class TestMainForm : MainForm
     {
+        private readonly TempDirectory _settingsDirectory = new TempDirectory();
+
         public TestMainForm()
         {
+            KeepMachineSettingsOutOfTheUserProfile();
         }
 
         public TestMainForm(IPmacService service)
             : base(service, NoOtherInstances)
         {
+            KeepMachineSettingsOutOfTheUserProfile();
+        }
+
+        /// <summary>The workbench must neither read nor write the machine settings of whoever runs the tests.</summary>
+        private void KeepMachineSettingsOutOfTheUserProfile()
+        {
+            MachineSettingsPath = _settingsDirectory.GetPath(MachineSettingsStore.FileName);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _settingsDirectory.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         /// <summary>Whether a copy of this program is running must not depend on the machine the tests run on.</summary>

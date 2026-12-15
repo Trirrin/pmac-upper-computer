@@ -19,6 +19,7 @@ namespace UpperComputer.Ui
         private const int DefaultProgramNumber = 10;
         private const int MaximumProgramNumber = 9999;
         private const int OfferedSlotCount = 32;
+        private const int RowHeight = 28;
         private static readonly Color ErrorRed = Color.FromArgb(175, 45, 45);
 
         private readonly Func<IReadOnlyList<GeoShape>> _shapesProvider;
@@ -32,7 +33,9 @@ namespace UpperComputer.Ui
         private readonly Timer _machineTimer;
         private readonly ToolTip _machineToolTip;
         private readonly ToolTip _slotToolTip;
+        private readonly ToolTip _settingsToolTip;
         private readonly Func<string, bool> _confirmOverwrite;
+        private readonly string _machineSettingsPath;
 
         private StageBounds _activeBounds = StageBounds.DefaultSoftLimits;
         private MotionPlan _currentPlan;
@@ -44,29 +47,36 @@ namespace UpperComputer.Ui
         private int _programNumber = DefaultProgramNumber;
 
         // Left parameter controls
+        private Panel _leftPanel;
+        private GroupBox _grpPlan;
+        private GroupBox _grpMachine;
         private ComboBox _cmbMode;
-        private CheckBox _chkInvertY;
         private NumericUpDown _numMargin;
         private NumericUpDown _numScale;
         private NumericUpDown _numRotation;
         private NumericUpDown _numOffsetX;
         private NumericUpDown _numOffsetY;
         private Label _lblBoundsSummary;
-
-        private Panel _leftPanel;
         private NumericUpDown _numChainTol;
         private ComboBox _cmbSequencer;
         private ComboBox _cmbStrategy;
         private NumericUpDown _numFeed;
-        private NumericUpDown _numAccel;
-        private NumericUpDown _numTa;
-        private NumericUpDown _numTs;
         private NumericUpDown _numCornerAngle;
         private Label _lblStrategyParam;
         private NumericUpDown _numStrategyParam;
         private CheckBox _chkPreComp;
         private CheckBox _chkGather;
+        private Label _lblProgNumber;
         private ComboBox _cmbProgNumber;
+        private int _planTailTop;
+
+        // Machine settings: read back when the workbench opens and saved whenever one of them changes
+        private CheckBox _chkInvertY;
+        private NumericUpDown _numAccel;
+        private NumericUpDown _numTa;
+        private NumericUpDown _numTs;
+        private NumericUpDown _numSegmentation;
+        private Label _lblMachineSettings;
 
         private Button _btnReplan;
         private Button _btnCompare;
@@ -134,12 +144,17 @@ namespace UpperComputer.Ui
             }
         }
 
+        /// <summary>
+        /// The drawing settings start from their defaults every time; the machine settings are kept in
+        /// <paramref name="machineSettingsPath"/>, or in <see cref="MachineSettingsStore.DefaultFilePath"/>.
+        /// </summary>
         public PathPlanningForm(
             Func<IReadOnlyList<GeoShape>> shapesProvider,
             IPmacService service,
             CanvasPanel canvas = null,
             PathPlanningPipeline pipeline = null,
-            Func<string, bool> confirmOverwrite = null)
+            Func<string, bool> confirmOverwrite = null,
+            string machineSettingsPath = null)
         {
             if (shapesProvider == null) throw new ArgumentNullException("shapesProvider");
 
@@ -148,6 +163,7 @@ namespace UpperComputer.Ui
             _canvas = canvas;
             _pipeline = pipeline ?? PathPlanningPipeline.CreateDefault();
             _confirmOverwrite = confirmOverwrite ?? ConfirmOverwriteWithDialog;
+            _machineSettingsPath = machineSettingsPath ?? MachineSettingsStore.DefaultFilePath;
 
             Text = "路径规划与仿真 - XY 工作台";
             Font = new Font("微软雅黑", 9f);
@@ -163,6 +179,7 @@ namespace UpperComputer.Ui
             _machineTimer.Tick += delegate { _machine.Poll(); };
             _machineToolTip = new ToolTip();
             _slotToolTip = new ToolTip();
+            _settingsToolTip = new ToolTip();
             _machine = new PmacMotionExecutor(service);
             _machine.ProgressChanged += Executor_ProgressChanged;
             _machine.Completed += Machine_Completed;
@@ -170,7 +187,7 @@ namespace UpperComputer.Ui
             _suppressReplanDepth++;
             try
             {
-                BuildLayout();
+                BuildLayout(MachineSettingsStore.Load(_machineSettingsPath));
                 PopulateRegistries();
                 RefreshSoftLimits();
                 RefreshProgramSlots();
@@ -238,6 +255,11 @@ namespace UpperComputer.Ui
         internal TabControl Tabs { get { return _tabs; } }
         internal Label CodeStatusLabel { get { return _lblCodeStatus; } }
         internal NumericUpDown StrategyParamInput { get { return _numStrategyParam; } }
+        internal NumericUpDown FeedInput { get { return _numFeed; } }
+        internal NumericUpDown AccelTimeInput { get { return _numTa; } }
+        internal NumericUpDown SegmentationTimeInput { get { return _numSegmentation; } }
+        internal MachineSettings MachineSettingsOnScreen { get { return ReadMachineSettings(); } }
+        internal Label MachineSettingsNote { get { return _lblMachineSettings; } }
         internal ComboBox ProgramSlotCombo { get { return _cmbProgNumber; } }
         internal int ProgramNumber { get { return _programNumber; } }
 
@@ -290,7 +312,7 @@ namespace UpperComputer.Ui
             _tabs.SelectedIndex = 1;
         }
 
-        private void BuildLayout()
+        private void BuildLayout(MachineSettingsLoadResult saved)
         {
             Panel bottomStatus = new Panel
             {
@@ -332,7 +354,7 @@ namespace UpperComputer.Ui
                 BackColor = SystemColors.Control
             };
 
-            BuildLeftControls(_leftPanel);
+            BuildLeftControls(_leftPanel, saved);
 
             Panel rightPanel = new Panel
             {
@@ -360,13 +382,13 @@ namespace UpperComputer.Ui
             Controls.Add(bottomStatus);
         }
 
-        private void BuildLeftControls(Panel leftPanel)
+        private void BuildLeftControls(Panel leftPanel, MachineSettingsLoadResult saved)
         {
             GroupBox grpMapping = new GroupBox
             {
-                Text = "坐标映射",
+                Text = "图纸设置 · 坐标映射",
                 Location = new Point(8, 6),
-                Size = new Size(312, 194)
+                Size = new Size(312, 162)
             };
 
             int y = 22;
@@ -390,17 +412,6 @@ namespace UpperComputer.Ui
             grpMapping.Controls.Add(_cmbMode);
 
             y += 28;
-            _chkInvertY = new CheckBox
-            {
-                Text = "Y 轴翻转（匹配 #2+ 朝下）",
-                Location = new Point(10, y),
-                AutoSize = true,
-                Checked = true
-            };
-            _chkInvertY.CheckedChanged += delegate { if (_suppressReplanDepth == 0) Replan(); };
-            grpMapping.Controls.Add(_chkInvertY);
-
-            y += 25;
             grpMapping.Controls.Add(MakeLabel("安全边距(mm):", 10, y + 3));
             _numMargin = MakeNumeric(108, y, 64, 0m, 80m, 5.0m, 1, 1m);
             grpMapping.Controls.Add(_numMargin);
@@ -423,7 +434,7 @@ namespace UpperComputer.Ui
             _numOffsetY = MakeNumeric(190, y, 74, -500m, 500m, 0.0m, 1, 5m);
             grpMapping.Controls.Add(_numOffsetY);
 
-            y += 30;
+            y += 28;
             _lblBoundsSummary = new Label
             {
                 Location = new Point(10, y),
@@ -433,20 +444,20 @@ namespace UpperComputer.Ui
             };
             grpMapping.Controls.Add(_lblBoundsSummary);
 
-            GroupBox grpPlan = new GroupBox
+            _grpPlan = new GroupBox
             {
-                Text = "路径排程与插补",
-                Location = new Point(8, 208),
-                Size = new Size(312, 336)
+                Text = "图纸设置 · 路径排程与插补",
+                Location = new Point(8, 176),
+                Size = new Size(312, 220)
             };
 
             int py = 22;
-            grpPlan.Controls.Add(MakeLabel("串联容差(mm):", 10, py + 3));
+            _grpPlan.Controls.Add(MakeLabel("串联容差(mm):", 10, py + 3));
             _numChainTol = MakeNumeric(108, py, 66, 0m, 5m, 0.05m, 2, 0.05m);
-            grpPlan.Controls.Add(_numChainTol);
+            _grpPlan.Controls.Add(_numChainTol);
 
             py += 28;
-            grpPlan.Controls.Add(MakeLabel("排序:", 10, py + 3));
+            _grpPlan.Controls.Add(MakeLabel("排序:", 10, py + 3));
             _cmbSequencer = new ComboBox
             {
                 Location = new Point(56, py),
@@ -454,10 +465,10 @@ namespace UpperComputer.Ui
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             _cmbSequencer.SelectedIndexChanged += delegate { if (_suppressReplanDepth == 0) Replan(); };
-            grpPlan.Controls.Add(_cmbSequencer);
+            _grpPlan.Controls.Add(_cmbSequencer);
 
             py += 28;
-            grpPlan.Controls.Add(MakeLabel("策略:", 10, py + 3));
+            _grpPlan.Controls.Add(MakeLabel("策略:", 10, py + 3));
             _cmbStrategy = new ComboBox
             {
                 Location = new Point(56, py),
@@ -469,41 +480,27 @@ namespace UpperComputer.Ui
                 UpdateStrategyParamControl();
                 if (_suppressReplanDepth == 0) Replan();
             };
-            grpPlan.Controls.Add(_cmbStrategy);
+            _grpPlan.Controls.Add(_cmbStrategy);
 
             py += 28;
-            grpPlan.Controls.Add(MakeLabel("进给 F(mm/s):", 10, py + 3));
-            _numFeed = MakeNumeric(108, py, 66, 0.5m, 50m, 25.0m, 1, 5m);
-            grpPlan.Controls.Add(_numFeed);
+            _grpPlan.Controls.Add(MakeLabel("进给 F(mm/s):", 10, py + 3));
+            _numFeed = MakeNumeric(108, py, 58, 0.5m, 50m, 25.0m, 1, 5m);
+            _grpPlan.Controls.Add(_numFeed);
+
+            _grpPlan.Controls.Add(MakeLabel("尖角停顿(°):", 170, py + 3));
+            _numCornerAngle = MakeNumeric(246, py, 58, 0m, 180m, 30.0m, 1, 5m);
+            _grpPlan.Controls.Add(_numCornerAngle);
 
             py += 28;
-            grpPlan.Controls.Add(MakeLabel("加速度(mm/s²):", 10, py + 3));
-            _numAccel = MakeNumeric(108, py, 66, 5m, 2000m, 200m, 0, 50m);
-            grpPlan.Controls.Add(_numAccel);
-
-            py += 28;
-            grpPlan.Controls.Add(MakeLabel("TA(ms):", 10, py + 3));
-            _numTa = MakeNumeric(64, py, 62, 5m, 2000m, 100m, 0, 10m);
-            grpPlan.Controls.Add(_numTa);
-
-            grpPlan.Controls.Add(MakeLabel("TS(ms):", 138, py + 3));
-            _numTs = MakeNumeric(192, py, 72, 0m, 1000m, 50m, 0, 10m);
-            grpPlan.Controls.Add(_numTs);
-
-            py += 28;
-            grpPlan.Controls.Add(MakeLabel("尖角停顿(°):", 10, py + 3));
-            _numCornerAngle = MakeNumeric(108, py, 66, 0m, 180m, 30.0m, 1, 5m);
-            grpPlan.Controls.Add(_numCornerAngle);
-
-            py += 28;
-            _lblStrategyParam = MakeLabel("I5113(ms):", 10, py + 3);
+            _lblStrategyParam = MakeLabel("弦误差(mm):", 10, py + 3);
             _lblStrategyParam.Size = new Size(96, 18);
             _lblStrategyParam.AutoSize = false;
             _numStrategyParam = MakeNumeric(108, py, 74, 1m, 500m, 10m, 2, 1m);
-            grpPlan.Controls.Add(_lblStrategyParam);
-            grpPlan.Controls.Add(_numStrategyParam);
+            _grpPlan.Controls.Add(_lblStrategyParam);
+            _grpPlan.Controls.Add(_numStrategyParam);
 
             py += 28;
+            _planTailTop = py;
             _chkPreComp = new CheckBox
             {
                 Text = "5点样条预补偿",
@@ -511,23 +508,22 @@ namespace UpperComputer.Ui
                 AutoSize = true
             };
             _chkPreComp.CheckedChanged += delegate { if (_suppressReplanDepth == 0) Replan(); };
-            grpPlan.Controls.Add(_chkPreComp);
+            _grpPlan.Controls.Add(_chkPreComp);
 
-            py += 24;
             _chkGather = new CheckBox
             {
-                Text = "导出含 GATHER 采集指令",
-                Location = new Point(10, py),
+                Text = "含 GATHER 采集指令",
+                Location = new Point(124, py),
                 AutoSize = true
             };
             _chkGather.CheckedChanged += delegate { if (_suppressReplanDepth == 0) UpdateCodePreview(); };
-            grpPlan.Controls.Add(_chkGather);
+            _grpPlan.Controls.Add(_chkGather);
 
-            py += 26;
-            grpPlan.Controls.Add(MakeLabel("程序号 PROG:", 10, py + 3));
+            _lblProgNumber = MakeLabel("程序号 PROG:", 10, py + 31);
+            _grpPlan.Controls.Add(_lblProgNumber);
             _cmbProgNumber = new ComboBox
             {
-                Location = new Point(108, py),
+                Location = new Point(108, py + 28),
                 Width = 132,
                 DropDownStyle = ComboBoxStyle.DropDown,
                 DrawMode = DrawMode.OwnerDrawFixed,
@@ -549,27 +545,173 @@ namespace UpperComputer.Ui
                 }
             };
             _cmbProgNumber.DrawItem += DrawProgramSlotItem;
-            grpPlan.Controls.Add(_cmbProgNumber);
+            _grpPlan.Controls.Add(_cmbProgNumber);
 
-            int btnY = 552;
-            _btnReplan = new Button { Text = "重新规划", Location = new Point(8, btnY), Size = new Size(150, 28) };
+            // Everything below the plan group is placed by LayoutPlanGroup: its height depends on the strategy.
+            _grpMachine = new GroupBox
+            {
+                Text = "机床设置",
+                Location = new Point(8, 0),
+                Size = new Size(312, 158)
+            };
+
+            _chkInvertY = new CheckBox
+            {
+                Text = "Y 轴翻转（匹配 #2+ 朝下）",
+                Location = new Point(10, 22),
+                AutoSize = true,
+                Checked = true
+            };
+            _chkInvertY.CheckedChanged += delegate { OnMachineSettingChanged(); };
+            _grpMachine.Controls.Add(_chkInvertY);
+
+            int machineRow = 47;
+            _grpMachine.Controls.Add(MakeLabel("加速度(mm/s²):", 10, machineRow + 3));
+            _numAccel = MakeNumeric(108, machineRow, 66, 5m, 2000m, 200m, 0, 50m, true);
+            _grpMachine.Controls.Add(_numAccel);
+
+            machineRow += RowHeight;
+            _grpMachine.Controls.Add(MakeLabel("TA(ms):", 10, machineRow + 3));
+            _numTa = MakeNumeric(64, machineRow, 62, 5m, 2000m, 100m, 0, 10m, true);
+            _grpMachine.Controls.Add(_numTa);
+
+            _grpMachine.Controls.Add(MakeLabel("TS(ms):", 138, machineRow + 3));
+            _numTs = MakeNumeric(192, machineRow, 72, 0m, 1000m, 50m, 0, 10m, true);
+            _grpMachine.Controls.Add(_numTs);
+
+            machineRow += RowHeight;
+            _grpMachine.Controls.Add(MakeLabel("分割时间 I5113(ms):", 10, machineRow + 3));
+            _numSegmentation = MakeNumeric(136, machineRow, 74, 1m, 50m, 10m, 1, 1m, true);
+            _grpMachine.Controls.Add(_numSegmentation);
+
+            _lblMachineSettings = new Label
+            {
+                AutoSize = false,
+                Location = new Point(10, 134),
+                Size = new Size(292, 16),
+                Font = new Font("微软雅黑", 8f)
+            };
+            _grpMachine.Controls.Add(_lblMachineSettings);
+
+            ApplyMachineSettings(saved.Settings);
+            if (saved.Error == null)
+            {
+                ShowMachineSettingsSaved();
+            }
+            else
+            {
+                ShowMachineSettingsProblem("机床设置读取失败，暂用默认值", saved.Error);
+            }
+
+            _btnReplan = new Button { Text = "重新规划", Location = new Point(8, 0), Size = new Size(150, 28) };
             _btnReplan.Click += delegate { Replan(); };
 
-            _btnCompare = new Button { Text = "多策略对比", Location = new Point(166, btnY), Size = new Size(154, 28) };
+            _btnCompare = new Button { Text = "多策略对比", Location = new Point(166, 0), Size = new Size(154, 28) };
             _btnCompare.Click += delegate { RunStrategyComparison(); };
 
-            _btnExportPmc = new Button { Text = "导出 .pmc…", Location = new Point(8, btnY + 34), Size = new Size(150, 28) };
+            _btnExportPmc = new Button { Text = "导出 .pmc…", Location = new Point(8, 34), Size = new Size(150, 28) };
             _btnExportPmc.Click += BtnExportPmc_Click;
 
-            _btnExportCsv = new Button { Text = "导出 CSV…", Location = new Point(166, btnY + 34), Size = new Size(154, 28) };
+            _btnExportCsv = new Button { Text = "导出 CSV…", Location = new Point(166, 34), Size = new Size(154, 28) };
             _btnExportCsv.Click += BtnExportCsv_Click;
 
             leftPanel.Controls.Add(grpMapping);
-            leftPanel.Controls.Add(grpPlan);
+            leftPanel.Controls.Add(_grpPlan);
+            leftPanel.Controls.Add(_grpMachine);
             leftPanel.Controls.Add(_btnReplan);
             leftPanel.Controls.Add(_btnCompare);
             leftPanel.Controls.Add(_btnExportPmc);
             leftPanel.Controls.Add(_btnExportCsv);
+
+            LayoutPlanGroup(true);
+        }
+
+        /// <summary>
+        /// A strategy without a parameter of its own leaves that row out, so the rows below it, the machine
+        /// group, and the buttons move up by one row.
+        /// </summary>
+        private void LayoutPlanGroup(bool strategyParamShown)
+        {
+            int tailTop = _planTailTop - (strategyParamShown ? 0 : RowHeight);
+            _chkPreComp.Top = tailTop;
+            _chkGather.Top = tailTop;
+            _lblProgNumber.Top = tailTop + 31;
+            _cmbProgNumber.Top = tailTop + 28;
+            _grpPlan.Height = tailTop + 58;
+
+            _grpMachine.Top = _grpPlan.Bottom + 8;
+            _btnReplan.Top = _grpMachine.Bottom + 8;
+            _btnCompare.Top = _btnReplan.Top;
+            _btnExportPmc.Top = _btnReplan.Top + 34;
+            _btnExportCsv.Top = _btnReplan.Top + 34;
+        }
+
+        private void OnMachineSettingChanged()
+        {
+            if (_suppressReplanDepth != 0)
+            {
+                return;
+            }
+
+            Replan();
+            SaveMachineSettings();
+        }
+
+        private MachineSettings ReadMachineSettings()
+        {
+            return new MachineSettings
+            {
+                InvertY = _chkInvertY.Checked,
+                MaxAccelMmPerSec2 = (double)_numAccel.Value,
+                AccelTimeMs = (int)_numTa.Value,
+                SCurveTimeMs = (int)_numTs.Value,
+                SegmentationTimeMs = (double)_numSegmentation.Value
+            };
+        }
+
+        /// <summary>Puts the saved values into the inputs, bounded and rounded to what each input can hold.</summary>
+        private void ApplyMachineSettings(MachineSettings settings)
+        {
+            _chkInvertY.Checked = settings.InvertY;
+            SetNumeric(_numAccel, settings.MaxAccelMmPerSec2);
+            SetNumeric(_numTa, settings.AccelTimeMs);
+            SetNumeric(_numTs, settings.SCurveTimeMs);
+            SetNumeric(_numSegmentation, settings.SegmentationTimeMs);
+        }
+
+        private static void SetNumeric(NumericUpDown input, double value)
+        {
+            decimal bounded = (decimal)Math.Max((double)input.Minimum, Math.Min((double)input.Maximum, value));
+            input.Value = Math.Round(bounded, input.DecimalPlaces, MidpointRounding.AwayFromZero);
+        }
+
+        private void SaveMachineSettings()
+        {
+            try
+            {
+                MachineSettingsStore.Save(ReadMachineSettings(), _machineSettingsPath);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                ShowMachineSettingsProblem("机床设置未能保存", e.Message);
+                return;
+            }
+
+            ShowMachineSettingsSaved();
+        }
+
+        private void ShowMachineSettingsSaved()
+        {
+            _lblMachineSettings.Text = "修改后自动保存";
+            _lblMachineSettings.ForeColor = SystemColors.GrayText;
+            _settingsToolTip.SetToolTip(_lblMachineSettings, _machineSettingsPath);
+        }
+
+        private void ShowMachineSettingsProblem(string text, string reason)
+        {
+            _lblMachineSettings.Text = text;
+            _lblMachineSettings.ForeColor = ErrorRed;
+            _settingsToolTip.SetToolTip(_lblMachineSettings, _machineSettingsPath + Environment.NewLine + reason);
         }
 
         private void BuildSimulationTab(TabPage tab)
@@ -928,6 +1070,7 @@ namespace UpperComputer.Ui
                 bool supportsPreComp = _pipeline.Strategies.TryGet(stratId, out strat) && strat.Capabilities.SupportsPreCompensation;
                 _chkPreComp.Enabled = supportsPreComp;
 
+                bool hasParam = true;
                 if (string.Equals(stratId, "pmac-pvt", StringComparison.OrdinalIgnoreCase))
                 {
                     _lblStrategyParam.Text = "弦误差(mm):";
@@ -950,9 +1093,13 @@ namespace UpperComputer.Ui
                 }
                 else
                 {
-                    _lblStrategyParam.Text = "I5113(ms):";
-                    ConfigureNumeric(_numStrategyParam, 1m, 50m, 10m, 1, 1m);
+                    hasParam = false;
                 }
+
+                // LINEAR/CIRCLE has no parameter of its own; the segmentation time is a machine setting.
+                _lblStrategyParam.Visible = hasParam;
+                _numStrategyParam.Visible = hasParam;
+                LayoutPlanGroup(hasParam);
             }
             finally
             {
@@ -1065,7 +1212,6 @@ namespace UpperComputer.Ui
                 Mapping = new WorkspaceMappingOptions
                 {
                     Mode = GetSelectedMappingMode(),
-                    InvertY = _chkInvertY.Checked,
                     MarginMm = (double)_numMargin.Value,
                     Scale = (double)_numScale.Value,
                     RotationDeg = (double)_numRotation.Value,
@@ -1076,9 +1222,6 @@ namespace UpperComputer.Ui
                 SequencerId = GetSelectedSequencerId(),
                 StrategyId = stratId,
                 FeedrateMmPerSec = (double)_numFeed.Value,
-                MaxAccelMmPerSec2 = (double)_numAccel.Value,
-                AccelTimeMs = (int)_numTa.Value,
-                SCurveTimeMs = (int)_numTs.Value,
                 CornerExactStopAngleDeg = (double)_numCornerAngle.Value,
                 EnableSplinePreCompensation = _chkPreComp.Checked,
                 Emit = new PmacEmitOptions
@@ -1089,6 +1232,7 @@ namespace UpperComputer.Ui
                     EmitGatherCommands = _chkGather.Checked
                 }
             };
+            ReadMachineSettings().ApplyTo(opt);
 
             double paramVal = (double)_numStrategyParam.Value;
             if (string.Equals(stratId, "pmac-pvt", StringComparison.OrdinalIgnoreCase))
@@ -1106,10 +1250,6 @@ namespace UpperComputer.Ui
             else if (string.Equals(stratId, "self-point-by-point", StringComparison.OrdinalIgnoreCase))
             {
                 opt.PulseStepMm = paramVal;
-            }
-            else
-            {
-                opt.SegmentationTimeMs = paramVal;
             }
 
             return opt;
@@ -1568,6 +1708,7 @@ namespace UpperComputer.Ui
                 _machineTimer.Dispose();
                 _machineToolTip.Dispose();
                 _slotToolTip.Dispose();
+                _settingsToolTip.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -1596,7 +1737,7 @@ namespace UpperComputer.Ui
             return new Label { Text = text, Location = new Point(x, y), AutoSize = true };
         }
 
-        private NumericUpDown MakeNumeric(int x, int y, int width, decimal min, decimal max, decimal val, int decimals, decimal inc)
+        private NumericUpDown MakeNumeric(int x, int y, int width, decimal min, decimal max, decimal val, int decimals, decimal inc, bool machineSetting = false)
         {
             NumericUpDown num = new NumericUpDown
             {
@@ -1610,9 +1751,15 @@ namespace UpperComputer.Ui
             };
             num.ValueChanged += delegate
             {
-                if (_suppressReplanDepth == 0)
+                if (_suppressReplanDepth != 0)
                 {
-                    Replan();
+                    return;
+                }
+
+                Replan();
+                if (machineSetting)
+                {
+                    SaveMachineSettings();
                 }
             };
             return num;

@@ -672,7 +672,8 @@ namespace UpperComputer.Ui
                 _pathPlanningForm = new PathPlanningForm(
                     delegate { return canvasPanel1.Shapes; },
                     _service,
-                    canvasPanel1);
+                    canvasPanel1,
+                    machineSettingsPath: MachineSettingsPath);
                 _pathPlanningForm.OtherInstances = _otherInstances;
                 _pathPlanningForm.MachineStateChanged += OnPathPlanningMachineStateChanged;
                 _pathPlanningForm.FormClosed += delegate { _pathPlanningForm = null; };
@@ -691,6 +692,9 @@ namespace UpperComputer.Ui
         {
             get { return _jogDebugForm; }
         }
+
+        /// <summary>Where the path-planning workbench keeps its machine settings; null is the default file.</summary>
+        internal string MachineSettingsPath { get; set; }
 
         internal PathPlanningForm ActivePathPlanningForm
         {

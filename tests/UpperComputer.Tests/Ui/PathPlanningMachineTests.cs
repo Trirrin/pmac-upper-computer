@@ -7,6 +7,7 @@ using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using UpperComputer.Models;
 using UpperComputer.Models.PathPlanning;
+using UpperComputer.Services.PathPlanning;
 using UpperComputer.Tests.Helpers;
 using UpperComputer.Ui;
 
@@ -24,6 +25,7 @@ namespace UpperComputer.Tests.Ui
             public readonly PathPlanningForm Form;
             public FakePmacController Controller;
             public List<string> OverwritePrompts;
+            private readonly TempDirectory _settings = new TempDirectory();
 
             public Workbench(Func<string, bool> confirmOverwrite)
             {
@@ -38,7 +40,8 @@ namespace UpperComputer.Tests.Ui
                     {
                         OverwritePrompts.Add(message);
                         return confirmOverwrite(message);
-                    });
+                    },
+                    _settings.GetPath(MachineSettingsStore.FileName));
                 Form.ShowInTaskbar = false;
                 Form.Opacity = 0;
                 Form.Show();
@@ -61,6 +64,7 @@ namespace UpperComputer.Tests.Ui
             public void Dispose()
             {
                 Form.Dispose();
+                _settings.Dispose();
             }
         }
 
@@ -90,7 +94,7 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsNotNull(bench.Controller.GetProgram(10));
 
                 // A changed parameter makes another program; it has to be downloaded again before it may run.
-                bench.Form.StrategyParamInput.Value = bench.Form.StrategyParamInput.Value + 1;
+                bench.Form.FeedInput.Value = bench.Form.FeedInput.Value + 1;
                 Assert.IsFalse(bench.Form.MachineRunButton.Enabled);
                 StringAssert.Contains(bench.Form.MachineStatusLabel.Text, "重新下载校验");
                 Assert.IsTrue(bench.Form.InstallButton.Enabled);

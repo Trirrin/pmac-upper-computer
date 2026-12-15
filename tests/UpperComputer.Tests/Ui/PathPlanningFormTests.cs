@@ -5,6 +5,7 @@ using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using UpperComputer.Models;
 using UpperComputer.Models.PathPlanning;
+using UpperComputer.Services.PathPlanning;
 using UpperComputer.Tests.Helpers;
 using UpperComputer.Ui;
 
@@ -102,7 +103,11 @@ namespace UpperComputer.Tests.Ui
                 new RectangleShape { Corner1 = new GeoPoint(0, 0), Corner2 = new GeoPoint(100, 80) }
             };
 
-            using (PathPlanningForm form = new PathPlanningForm(delegate { return shapes; }, pmac))
+            using (TempDirectory settings = new TempDirectory())
+            using (PathPlanningForm form = new PathPlanningForm(
+                delegate { return shapes; },
+                pmac,
+                machineSettingsPath: settings.GetPath(MachineSettingsStore.FileName)))
             {
                 form.ShowInTaskbar = false;
                 form.Opacity = 0;
@@ -141,7 +146,11 @@ namespace UpperComputer.Tests.Ui
             FakePmacService pmac = new FakePmacService();
             List<GeoShape> shapes = new List<GeoShape>();
 
-            using (PathPlanningForm form = new PathPlanningForm(delegate { return shapes; }, pmac))
+            using (TempDirectory settings = new TempDirectory())
+            using (PathPlanningForm form = new PathPlanningForm(
+                delegate { return shapes; },
+                pmac,
+                machineSettingsPath: settings.GetPath(MachineSettingsStore.FileName)))
             {
                 form.ShowInTaskbar = false;
                 form.Opacity = 0;
@@ -179,7 +188,11 @@ namespace UpperComputer.Tests.Ui
                 new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(40, 0) }
             };
 
-            using (PathPlanningForm form = new PathPlanningForm(delegate { return shapes; }, pmac))
+            using (TempDirectory settings = new TempDirectory())
+            using (PathPlanningForm form = new PathPlanningForm(
+                delegate { return shapes; },
+                pmac,
+                machineSettingsPath: settings.GetPath(MachineSettingsStore.FileName)))
             {
                 form.ShowInTaskbar = false;
                 form.Opacity = 0;

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using UpperComputer.Models;
+using UpperComputer.Services.PathPlanning;
 using UpperComputer.Tests.Helpers;
 using UpperComputer.Ui;
 
@@ -18,13 +19,15 @@ namespace UpperComputer.Tests.Ui
             public readonly FakePmacService Pmac = new FakePmacService();
             public readonly FakePmacController Controller;
             public readonly PathPlanningForm Form;
+            private readonly TempDirectory _settings = new TempDirectory();
 
             public Bench()
             {
                 Controller = new FakePmacController(Pmac);
                 Form = new PathPlanningForm(
                     delegate { return new List<GeoShape> { new CircleShape { Center = new GeoPoint(40, 40), Radius = 15 } }; },
-                    Pmac);
+                    Pmac,
+                    machineSettingsPath: _settings.GetPath(MachineSettingsStore.FileName));
                 Form.ShowInTaskbar = false;
                 Form.Opacity = 0;
                 Form.Show();
@@ -58,6 +61,7 @@ namespace UpperComputer.Tests.Ui
             public void Dispose()
             {
                 Form.Dispose();
+                _settings.Dispose();
             }
         }
 

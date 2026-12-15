@@ -98,6 +98,7 @@
     <Compile Include="Models\PathPlanning\MotionBlock.cs" />
     <Compile Include="Models\PathPlanning\TrajectorySample.cs" />
     <Compile Include="Models\PathPlanning\PathPlanningOptions.cs" />
+    <Compile Include="Models\PathPlanning\MachineSettings.cs" />
     <Compile Include="Models\PathPlanning\MotionPlan.cs" />
     <Compile Include="Services\IPmacService.cs" />
     <Compile Include="Services\PmacPcommService.cs" />
@@ -135,6 +136,7 @@
     <Compile Include="Services\PathPlanning\PmacProgramText.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramInstaller.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramDirectory.cs" />
+    <Compile Include="Services\PathPlanning\MachineSettingsStore.cs" />
     <Compile Include="Services\PathPlanning\TrajectoryTracker.cs" />
     <Compile Include="Services\PathPlanning\IMotionExecutor.cs" />
     <Compile Include="Services\PathPlanning\IStreamingPathPlanner.cs" />
