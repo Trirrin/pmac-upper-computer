@@ -15,8 +15,14 @@ namespace UpperComputer.Tests.Helpers
         }
 
         public TestMainForm(IPmacService service)
-            : base(service)
+            : base(service, NoOtherInstances)
         {
+        }
+
+        /// <summary>Whether a copy of this program is running must not depend on the machine the tests run on.</summary>
+        private static int[] NoOtherInstances()
+        {
+            return new int[0];
         }
 
         public void ClickToolbarButton(string text)

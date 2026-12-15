@@ -11,6 +11,7 @@ namespace UpperComputer.Ui
     public partial class MainForm : Form
     {
         private readonly IPmacService _service;
+        private readonly Func<IReadOnlyList<int>> _otherInstances;
         private JogDebugForm _jogDebugForm;
         private bool _goZeroActive;
         private double? _savedGoZeroSpeedX;
@@ -28,11 +29,12 @@ namespace UpperComputer.Ui
         {
         }
 
-        internal MainForm(IPmacService service)
+        internal MainForm(IPmacService service, Func<IReadOnlyList<int>> otherInstances = null)
         {
             InitializeComponent();
 
             _service = service ?? new PmacPcommService();
+            _otherInstances = otherInstances ?? HostInstances.OtherThanCurrent;
             canvasPanel1.Mapper = new CoordinateMapper(new MapConfig());
             canvasPanel1.SelectionChanged += CanvasSelectionChanged;
             canvasPanel1.ShapesChanged += CanvasShapesChanged;
@@ -671,6 +673,7 @@ namespace UpperComputer.Ui
                     delegate { return canvasPanel1.Shapes; },
                     _service,
                     canvasPanel1);
+                _pathPlanningForm.OtherInstances = _otherInstances;
                 _pathPlanningForm.MachineStateChanged += OnPathPlanningMachineStateChanged;
                 _pathPlanningForm.FormClosed += delegate { _pathPlanningForm = null; };
                 _pathPlanningForm.Show(this);

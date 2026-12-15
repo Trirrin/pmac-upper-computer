@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using UpperComputer.Models;
@@ -10,19 +11,42 @@ namespace UpperComputer.Tests.Helpers
     /// <summary>
     /// Minimal model of PMAC program-buffer entry behind <see cref="FakePmacService"/>: OPEN PROG, statement
     /// entry while a buffer is open, CLOSE, LIST PROG, and the program table read by PmacProgramDirectory.
+    /// Follows the Clipper as measured on 2026-12-15 (I9 = 2): a PROG that does not exist is refused with
+    /// ERR003, keywords are reported in short form, CLOSE stores a closing RETURN, and a command that reaches
+    /// the controller while a buffer is open is kept in the program.
     /// </summary>
     internal sealed class FakePmacController
     {
+        private const int TableAddress = 0x003000;
+
         private static readonly Regex OpenProgPattern = new Regex(@"^OPEN PROG (\d+)", RegexOptions.IgnoreCase);
         private static readonly Regex ListProgPattern = new Regex(@"^LIST PROG (\d+)$", RegexOptions.IgnoreCase);
-        private static readonly Regex ReadTablePattern = new Regex(@"^RHX:\$003000,(\d+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex ReadTablePattern = new Regex(@"^RHX:\$([0-9A-F]{6}),(\d+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex LongKeyword = new Regex(@"\b(LINEAR|RAPID|DWELL|CIRCLE1|CIRCLE2|RETURN|NORMAL)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex RapidSpeedSelectWrite = new Regex(@"^I([12])90=([-+0-9.]+)$", RegexOptions.IgnoreCase);
+        private const string RapidSpeedSelectQuery = "I190 I290";
+
+        private static readonly Dictionary<string, string> ShortForms =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "LINEAR", "LIN" },
+                { "RAPID", "RPD" },
+                { "DWELL", "DWE" },
+                { "CIRCLE1", "CIR1" },
+                { "CIRCLE2", "CIR2" },
+                { "RETURN", "RET" },
+                { "NORMAL", "NRM" }
+            };
 
         private readonly Dictionary<int, List<string>> _programs = new Dictionary<int, List<string>>();
+        private readonly FakePmacService _service;
         private List<string> _entry;
         private int _entryNumber;
+        private int _entryStatements;
 
         public FakePmacController(FakePmacService service)
         {
+            _service = service;
             service.CommandHandler = Handle;
         }
 
@@ -34,6 +58,15 @@ namespace UpperComputer.Tests.Helpers
 
         /// <summary>Applied to every listing, to reproduce layout differences between stored and listed text.</summary>
         public Func<string, string> ListingTransform { get; set; }
+
+        /// <summary>
+        /// Commands another client sends while a buffer is open, keyed by the number of statements stored
+        /// so far; the controller keeps them in the program.
+        /// </summary>
+        public Dictionary<int, string> Intruders { get; } = new Dictionary<int, string>();
+
+        /// <summary>Lets the controller acknowledge a write of I190/I290 without applying it: a value that does not take.</summary>
+        public bool IgnoresRapidSpeedSelectWrites { get; set; }
 
         public List<string> GetProgram(int number)
         {
@@ -58,6 +91,7 @@ namespace UpperComputer.Tests.Helpers
             {
                 _entryNumber = int.Parse(open.Groups[1].Value, CultureInfo.InvariantCulture);
                 _entry = new List<string>();
+                _entryStatements = 0;
                 return string.Empty;
             }
 
@@ -65,6 +99,7 @@ namespace UpperComputer.Tests.Helpers
             {
                 if (_entry != null)
                 {
+                    _entry.Add("RETURN");
                     _programs[_entryNumber] = _entry;
                     _entry = null;
                 }
@@ -74,13 +109,33 @@ namespace UpperComputer.Tests.Helpers
             if (_entry != null)
             {
                 _entry.Add(command);
+                _entryStatements++;
+                string intruder;
+                if (Intruders.TryGetValue(_entryStatements, out intruder))
+                {
+                    _entry.Add(intruder);
+                }
+                return string.Empty;
+            }
+
+            Match select = RapidSpeedSelectWrite.Match(command);
+            if (select.Success)
+            {
+                if (!IgnoresRapidSpeedSelectWrites)
+                {
+                    WriteRapidSpeedSelect(
+                        int.Parse(select.Groups[1].Value, CultureInfo.InvariantCulture),
+                        double.Parse(select.Groups[2].Value, CultureInfo.InvariantCulture));
+                }
                 return string.Empty;
             }
 
             Match table = ReadTablePattern.Match(command);
             if (table.Success)
             {
-                return ProgramTable(int.Parse(table.Groups[1].Value, CultureInfo.InvariantCulture));
+                return ProgramTable(
+                    Convert.ToInt32(table.Groups[1].Value, 16) - TableAddress,
+                    int.Parse(table.Groups[2].Value, CultureInfo.InvariantCulture));
             }
 
             Match list = ListProgPattern.Match(command);
@@ -95,15 +150,45 @@ namespace UpperComputer.Tests.Helpers
             }
 
             List<string> lines = GetProgram(int.Parse(list.Groups[1].Value, CultureInfo.InvariantCulture));
-            if (lines == null || lines.Count == 0)
+            if (lines == null)
+            {
+                return "\aERR003\r\n";
+            }
+            if (lines.Count == 0)
             {
                 return string.Empty;
             }
-            string listed = string.Join("\r\n", lines.ToArray());
+            string listed = string.Join("\r\n", lines.Select(Abbreviate).ToArray());
             return ListingTransform != null ? ListingTransform(listed) : listed;
         }
 
-        private string ProgramTable(int count)
+        private static string Abbreviate(string line)
+        {
+            return LongKeyword.Replace(line, match => ShortForms[match.Value]);
+        }
+
+        private void WriteRapidSpeedSelect(int motor, double value)
+        {
+            string current;
+            string[] tokens = _service.VariableResponses.TryGetValue(RapidSpeedSelectQuery, out current)
+                ? current.Split(' ')
+                : new string[0];
+            double[] pair = { 0.0, 0.0 };
+            for (int i = 0; i < pair.Length; i++)
+            {
+                double parsed;
+                if (i < tokens.Length && double.TryParse(tokens[i], NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
+                {
+                    pair[i] = parsed;
+                }
+            }
+            pair[motor - 1] = value;
+            _service.VariableResponses[RapidSpeedSelectQuery] =
+                pair[0].ToString("0.###", CultureInfo.InvariantCulture) + " " + pair[1].ToString("0.###", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Words <paramref name="first"/> to <paramref name="count"/> of the table: FF and the program number for a stored program, 000000 otherwise.</summary>
+        private string ProgramTable(int first, int count)
         {
             List<int> stored = new List<int>();
             foreach (KeyValuePair<int, List<string>> program in _programs)
@@ -115,13 +200,15 @@ namespace UpperComputer.Tests.Helpers
             }
 
             StringBuilder table = new StringBuilder();
-            for (int i = 0; i < count; i++)
+            for (int i = first; i < first + count; i++)
             {
-                if (i > 0)
+                if (i > first)
                 {
-                    table.Append(i % 8 == 0 ? "\r\n" : " ");
+                    table.Append(i % 16 == 0 ? "\r\n" : " ");
                 }
-                table.Append(i < stored.Count ? stored[i].ToString("X6", CultureInfo.InvariantCulture) : "FFFFFF");
+                table.Append(i < stored.Count
+                    ? "FF" + stored[i].ToString("X4", CultureInfo.InvariantCulture)
+                    : "000000");
             }
             return table.ToString();
         }
@@ -137,7 +224,8 @@ namespace UpperComputer.Tests.Helpers
             service.VariableResponses["M145 M245"] = "1 1";
             service.VariableResponses["M137 M237 M140 M240"] = "0 0 1 1";
             service.VariableResponses["I113 I114 I213 I214"] = "260000 -118000 160000 -49000";
-            service.VariableResponses["I190 I290"] = "1 1";
+            // The Clipper keeps the rapid-speed selectors at 0/0 (2026-12-15).
+            service.VariableResponses["I190 I290"] = "0 0";
         }
 
         public static void SetPosition(FakePmacService service, double xMm, double yMm)

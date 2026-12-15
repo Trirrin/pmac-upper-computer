@@ -80,6 +80,9 @@ namespace UpperComputer.Tests.Ui
                 app.MainForm.ClickToolbarButton("断开");
 
                 CollectionAssert.Contains(app.Pmac.SentCommands, "&1\\");
+                // The stop comes first, so the rapid-speed selectors are back to what they were before the link is dropped.
+                CollectionAssert.Contains(app.Pmac.SentCommands, "I190=0");
+                Assert.AreEqual("0 0", app.Pmac.VariableResponses["I190 I290"]);
                 Assert.IsFalse(app.Workbench.IsMachineMotionActive);
                 Assert.IsFalse(app.Pmac.IsConnected);
             }

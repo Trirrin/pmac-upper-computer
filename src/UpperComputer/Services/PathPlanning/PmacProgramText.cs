@@ -68,7 +68,7 @@ namespace UpperComputer.Services.PathPlanning
         }
     }
 
-    /// <summary>Statement extraction and whitespace-insensitive comparison for PMAC program text and its LIST read-back.</summary>
+    /// <summary>Statement extraction and form-insensitive comparison for PMAC program text and its LIST read-back.</summary>
     public static class PmacProgramText
     {
         private static readonly Regex OpenProgPattern = new Regex(
@@ -77,6 +77,27 @@ namespace UpperComputer.Services.PathPlanning
 
         private static readonly Regex CoordinateSystemPattern = new Regex(
             @"^&(\d+)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        // The second spelling the SRM gives these keywords is the one LIST reports while I9 is 0 or 2.
+        private static readonly Regex LongKeyword = new Regex(
+            @"\b(LINEAR|RAPID|DWELL|CIRCLE1|CIRCLE2|RETURN|NORMAL)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Dictionary<string, string> ShortForms =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "LINEAR", "LIN" },
+                { "RAPID", "RPD" },
+                { "DWELL", "DWE" },
+                { "CIRCLE1", "CIR1" },
+                { "CIRCLE2", "CIR2" },
+                { "RETURN", "RET" },
+                { "NORMAL", "NRM" }
+            };
+
+        private static readonly Regex AppendedReturn = new Regex(
+            @"(^|\r\n|\n|\r)[ \t]*RET(URN)?[ \t]*(\r\n|\n|\r)?$",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static List<ProgramStatement> CollectStatements(string programText)
@@ -157,7 +178,10 @@ namespace UpperComputer.Services.PathPlanning
                 statements.GetRange(openIndex + 1, closeIndex - openIndex - 1));
         }
 
-        /// <summary>Removes whitespace and control characters and upper-cases, so layout differences between sent and listed text do not count.</summary>
+        /// <summary>
+        /// Upper-cases, removes whitespace and control characters, and spells the keywords PMAC abbreviates
+        /// the way a listing does, so a program and its LIST reply compare equal whatever I9 is set to.
+        /// </summary>
         public static string Canonicalize(string text)
         {
             if (string.IsNullOrEmpty(text))
@@ -165,16 +189,84 @@ namespace UpperComputer.Services.PathPlanning
                 return string.Empty;
             }
 
+            string abbreviated = LongKeyword.Replace(text, match => ShortForms[match.Value]);
             StringBuilder canonical = new StringBuilder(text.Length);
-            for (int i = 0; i < text.Length; i++)
+            for (int i = 0; i < abbreviated.Length; i++)
             {
-                char ch = text[i];
+                char ch = abbreviated[i];
                 if (!char.IsWhiteSpace(ch) && !char.IsControl(ch))
                 {
                     canonical.Append(char.ToUpperInvariant(ch));
                 }
             }
             return canonical.ToString();
+        }
+
+        /// <summary>
+        /// Drops the RETURN statement that CLOSE makes PMAC append to the buffer it closes. Every listing
+        /// ends with it although it was never entered.
+        /// </summary>
+        public static string WithoutAppendedReturn(string listed)
+        {
+            if (string.IsNullOrEmpty(listed))
+            {
+                return string.Empty;
+            }
+            return AppendedReturn.Replace(listed, string.Empty);
+        }
+
+        /// <summary>Canonical form of a LIST reply: what the controller keeps, without the appended RETURN.</summary>
+        public static string CanonicalListing(string listed)
+        {
+            return Canonicalize(WithoutAppendedReturn(listed));
+        }
+
+        /// <summary>
+        /// The lines of a LIST reply that the program body does not hold, when the reply is otherwise the
+        /// body in order; null when it is not. PMAC keeps every command that reaches it while a buffer is
+        /// open, so a client that polls the controller during the download leaves its commands in the program.
+        /// </summary>
+        public static string[] FindForeignLines(string desiredCanonical, string listed)
+        {
+            string[] lines = WithoutAppendedReturn(listed).Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
+            List<string> foreign = new List<string>();
+            int consumed = 0;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length == 0)
+                {
+                    continue;
+                }
+
+                string canonical = Canonicalize(line);
+                bool nextOfBody = consumed + canonical.Length <= desiredCanonical.Length
+                    && string.CompareOrdinal(desiredCanonical, consumed, canonical, 0, canonical.Length) == 0;
+                if (nextOfBody)
+                {
+                    consumed += canonical.Length;
+                }
+                else
+                {
+                    foreign.Add(line);
+                }
+            }
+            return consumed == desiredCanonical.Length && foreign.Count > 0 ? foreign.ToArray() : null;
+        }
+
+        /// <summary>Says what a read-back holds beyond the program, and why.</summary>
+        public static string DescribeForeignLines(IReadOnlyList<string> lines)
+        {
+            StringBuilder quoted = new StringBuilder();
+            for (int i = 0; i < lines.Count; i++)
+            {
+                quoted.Append('「').Append(lines[i]).Append('」');
+            }
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "回读发现 {0} 条不属于本程序的命令被存进了程序：{1}。控制器会把缓冲区打开期间收到的命令存进程序，下载时不能有其他客户端连着控制器（例如另一个上位机窗口）。请关闭它们后重新下载",
+                lines.Count,
+                quoted);
         }
 
         public static string CanonicalBody(ProgramStructure structure)

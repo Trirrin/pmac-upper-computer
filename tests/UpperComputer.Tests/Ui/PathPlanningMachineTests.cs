@@ -145,6 +145,23 @@ namespace UpperComputer.Tests.Ui
         }
 
         [TestMethod]
+        public void Install_WhileAnotherInstanceOfThisProgramRuns_ShowsItAndWritesNothing()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                bench.Form.OtherInstances = delegate { return new[] { 4321 }; };
+
+                bench.Form.InstallButton.PerformClick();
+
+                Assert.IsFalse(bench.Form.MachineRunButton.Enabled);
+                Assert.AreEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
+                StringAssert.Contains(bench.Form.MachineStatusLabel.Text, "PID 4321");
+                Assert.IsEmpty(bench.Pmac.SentCommands);
+            }
+        }
+
+        [TestMethod]
         public void Run_WhenTheAxesAreNotHomed_ShowsTheReasonAndDoesNotStart()
         {
             using (Workbench bench = new Workbench(message => true))
@@ -178,6 +195,7 @@ namespace UpperComputer.Tests.Ui
 
                 Assert.IsTrue(bench.Form.IsMachineMotionActive);
                 Assert.AreEqual("&1B10R", bench.LastCommand);
+                Assert.AreEqual("1 1", bench.Pmac.VariableResponses["I190 I290"], "Running switches the selectors to the program's rapid speed.");
                 Assert.AreEqual("暂停", bench.Form.MachineRunButton.Text);
                 Assert.IsTrue(bench.Form.MachineStopButton.Enabled);
                 Assert.IsFalse(bench.Form.InstallButton.Enabled);
@@ -198,8 +216,11 @@ namespace UpperComputer.Tests.Ui
                 Assert.AreEqual("暂停", bench.Form.MachineRunButton.Text);
 
                 bench.Form.MachineStopButton.PerformClick();
-                Assert.AreEqual("&1\\", bench.Pmac.SentCommands[bench.Pmac.SentCommands.Count - 2]);
-                Assert.AreEqual("&1A", bench.LastCommand);
+                List<string> commands = bench.Pmac.SentCommands;
+                int abort = commands.IndexOf("&1A");
+                Assert.AreEqual("&1\\", commands[abort - 1]);
+                CollectionAssert.AreEqual(new[] { "I190=0", "I290=0" }, commands.Skip(abort + 1).ToList());
+                Assert.AreEqual("0 0", bench.Pmac.VariableResponses["I190 I290"]);
                 Assert.IsFalse(bench.Form.IsMachineMotionActive);
                 Assert.AreEqual("运行", bench.Form.MachineRunButton.Text);
                 Assert.IsFalse(bench.Form.MachineStopButton.Enabled);
@@ -224,8 +245,29 @@ namespace UpperComputer.Tests.Ui
                 bench.Form.Close();
 
                 CollectionAssert.Contains(bench.Pmac.SentCommands, "&1\\");
-                Assert.AreEqual("&1A", bench.LastCommand);
+                CollectionAssert.Contains(bench.Pmac.SentCommands, "&1A");
+                Assert.AreEqual("0 0", bench.Pmac.VariableResponses["I190 I290"]);
                 Assert.IsFalse(bench.Form.IsMachineMotionActive);
+            }
+        }
+
+        [TestMethod]
+        public void Stop_WhenASelectorCannotBeRestored_ShowsInRedWhatToRestoreByHand()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                bench.Form.InstallButton.PerformClick();
+                bench.Form.MachineRunButton.PerformClick();
+                Assert.AreEqual("1 1", bench.Pmac.VariableResponses["I190 I290"]);
+                bench.Pmac.RejectedCommands.Add("I190=0");
+
+                bench.Form.MachineStopButton.PerformClick();
+
+                Assert.IsFalse(bench.Form.IsMachineMotionActive);
+                Assert.AreEqual("1 0", bench.Pmac.VariableResponses["I190 I290"], "I290 is written back; I190 is the one the controller refused.");
+                Assert.AreEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
+                StringAssert.Contains(bench.Form.MachineStatusLabel.Text, "I190=0 I290=0");
             }
         }
 

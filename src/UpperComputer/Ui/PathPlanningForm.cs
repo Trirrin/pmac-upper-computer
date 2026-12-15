@@ -208,6 +208,15 @@ namespace UpperComputer.Ui
             _machine.Stop();
         }
 
+        /// <summary>
+        /// Other running copies of this program, as the main window finds them. They must not poll the
+        /// controller while a program is being entered.
+        /// </summary>
+        internal Func<IReadOnlyList<int>> OtherInstances
+        {
+            set { _machine.OtherInstances = value; }
+        }
+
         // Internal accessors for headless WinForms unit tests.
         internal MotionPlan CurrentPlan { get { return _currentPlan; } }
         internal IReadOnlyList<StrategyComparisonRow> ComparisonRows { get { return _comparisonRows; } }

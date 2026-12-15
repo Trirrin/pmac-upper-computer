@@ -35,6 +35,15 @@ namespace UpperComputer.Tests.Services
         }
 
         [TestMethod]
+        public void IsError_RecognisesTheReportedCode()
+        {
+            // Reply recorded from the Clipper on 2026-12-15 to LIST PROG 10, which did not exist.
+            Assert.IsTrue(PmacCommandError.IsError("\aERR003\r\n", "003"));
+            Assert.IsFalse(PmacCommandError.IsError("\aERR015\r\n", "003"));
+            Assert.IsFalse(PmacCommandError.IsError(null, "003"));
+        }
+
+        [TestMethod]
         public void TryReadMotionFlags_ReadsTheBatchOrFallsBackToSingleVariables()
         {
             FakePmacService service = new FakePmacService { IsConnected = true };

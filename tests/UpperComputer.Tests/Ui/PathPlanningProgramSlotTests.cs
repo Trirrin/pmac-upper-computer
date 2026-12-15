@@ -93,7 +93,7 @@ namespace UpperComputer.Tests.Ui
                 Assert.AreEqual("占用", bench.StatusOf(1000));
                 Assert.AreEqual("空", bench.StatusOf(10));
                 Assert.AreEqual("空", bench.StatusOf(1));
-                CollectionAssert.AreEqual(new[] { "RHX:$003000,224" }, bench.Pmac.SentCommands);
+                CollectionAssert.AreEqual(new[] { "RHX:$003000,56", "RHX:$003038,56", "RHX:$003070,56", "RHX:$0030A8,56" }, bench.Pmac.SentCommands);
             }
         }
 
@@ -103,7 +103,7 @@ namespace UpperComputer.Tests.Ui
             using (Bench bench = new Bench())
             {
                 bench.ConnectController();
-                bench.Pmac.RejectedCommands.Add("RHX:$003000,224");
+                bench.Pmac.RejectedCommands.Add("RHX:$003038,56");
 
                 bench.OpenSlotList();
 

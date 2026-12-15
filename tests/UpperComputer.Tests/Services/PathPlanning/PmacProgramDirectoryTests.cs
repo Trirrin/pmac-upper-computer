@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using UpperComputer.Services;
 using UpperComputer.Services.PathPlanning;
@@ -12,29 +13,63 @@ namespace UpperComputer.Tests.Services.PathPlanning
     [TestClass]
     public class PmacProgramDirectoryTests
     {
+        private static readonly string[] Pages = { "RHX:$003000,56", "RHX:$003038,56", "RHX:$003070,56", "RHX:$0030A8,56" };
+
+        /// <summary>The table as the Clipper reports it: a used entry is FF followed by the program number, an unused one 000000.</summary>
         private static string Table(params int[] numbers)
         {
             IEnumerable<int> entries = numbers.Concat(Enumerable.Repeat(-1, PmacProgramDirectory.TableEntries - numbers.Length));
-            return string.Join(" ", entries.Select(number => number < 0 ? "FFFFFF" : number.ToString("X6", CultureInfo.InvariantCulture)).ToArray());
+            return string.Join(" ", entries.Select(number => number < 0 ? "000000" : "FF" + number.ToString("X4", CultureInfo.InvariantCulture)).ToArray());
+        }
+
+        /// <summary>Answers each paged read with the words the controller holds at that address.</summary>
+        private static Func<string, string> PagedTable(params int[] numbers)
+        {
+            string[] words = Table(numbers).Split(' ');
+            return command =>
+            {
+                Match page = Regex.Match(command, @"^RHX:\$([0-9A-F]{6}),(\d+)$");
+                int first = Convert.ToInt32(page.Groups[1].Value, 16) - 0x003000;
+                return string.Join(" ", words, first, int.Parse(page.Groups[2].Value, CultureInfo.InvariantCulture));
+            };
         }
 
         [TestMethod]
-        public void Read_SendsOneProgramTableRead_AndReportsRejection()
+        public void Read_SendsTheTableInPages_AndReportsARejectedPage()
         {
+            // A reply longer than about 1400 characters does not come back whole from the Clipper (measured
+            // 2026-12-15), so the whole table is not asked for at once.
             FakePmacService service = new FakePmacService { IsConnected = true };
-            service.CommandHandler = command => Table(10, 3);
+            service.CommandHandler = PagedTable(10, 3);
 
             ProgramDirectory directory = PmacProgramDirectory.Read(service);
 
             Assert.IsTrue(directory.IsRead, directory.Error);
-            CollectionAssert.AreEqual(new[] { "RHX:$003000,224" }, service.SentCommands);
+            CollectionAssert.AreEqual(Pages, service.SentCommands);
             CollectionAssert.AreEqual(new[] { 3, 10 }, directory.StoredPrograms.ToArray());
 
             service.SentCommands.Clear();
-            service.RejectedCommands.Add("RHX:$003000,224");
+            service.RejectedCommands.Add(Pages[2]);
             directory = PmacProgramDirectory.Read(service);
+
             Assert.IsFalse(directory.IsRead);
             Assert.AreEqual("读取控制器程序表失败：ERR003：数据错误或无法识别的命令", directory.Error);
+            Assert.IsEmpty(directory.StoredPrograms);
+            CollectionAssert.AreEqual(Pages.Take(3).ToArray(), service.SentCommands);
+        }
+
+        [TestMethod]
+        public void Read_WhenAPageComesBackShort_ReportsTheTableAsNotRead()
+        {
+            // The second page stops after ten words, as a reply that lost characters did on 2026-12-15.
+            FakePmacService service = new FakePmacService { IsConnected = true };
+            Func<string, string> paged = PagedTable(10);
+            service.CommandHandler = command => command == Pages[1] ? paged(command).Remove(7 * 10) : paged(command);
+
+            ProgramDirectory directory = PmacProgramDirectory.Read(service);
+
+            Assert.IsFalse(directory.IsRead);
+            Assert.AreEqual("读取控制器程序表失败：应答含 178 个值，应为 224 个", directory.Error);
             Assert.IsEmpty(directory.StoredPrograms);
         }
 
@@ -57,7 +92,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             // 00000A: a plain entry; 010064: entry status set in the high 8 bits; 000000 / FFFFFF: unused;
             // 008000 and 00FFFF: outside the 1..32767 range of a motion-program number.
             string reply = "00000A 010064 000000 FFFFFF\r\n008000 000003 FFFFFF 00FFFF 00000A " +
-                string.Join(" ", Enumerable.Repeat("FFFFFF", PmacProgramDirectory.TableEntries - 9));
+                string.Join(" ", Enumerable.Repeat("000000", PmacProgramDirectory.TableEntries - 9));
 
             ProgramDirectory directory = PmacProgramDirectory.Parse(reply);
 
@@ -83,8 +118,8 @@ namespace UpperComputer.Tests.Services.PathPlanning
         {
             ProgramDirectory shortReply = PmacProgramDirectory.Parse(Table(10).Remove(Table(10).Length - 7));
             ProgramDirectory extra = PmacProgramDirectory.Parse(Table() + " 00000A");
-            ProgramDirectory malformed = PmacProgramDirectory.Parse(Table().Replace("FFFFFF", "FFFFFFF"));
-            ProgramDirectory garbage = PmacProgramDirectory.Parse(Table().Replace("FFFFFF", "00G001"));
+            ProgramDirectory malformed = PmacProgramDirectory.Parse(Table().Replace("000000", "FFFFFFF"));
+            ProgramDirectory garbage = PmacProgramDirectory.Parse(Table().Replace("000000", "00G001"));
             ProgramDirectory empty = PmacProgramDirectory.Parse("  \r\n");
 
             Assert.IsFalse(shortReply.IsRead);
@@ -104,14 +139,12 @@ namespace UpperComputer.Tests.Services.PathPlanning
             controller.SetProgram(1000, "RAPID", "X 5 Y 5");
             controller.SetProgram(3, "X 1");
             controller.SetProgram(7);
-            string answer;
-            service.TrySendCommand("OPEN PROG 9 CLEAR", out answer);
-            service.TrySendCommand("CLOSE", out answer);
 
             ProgramDirectory directory = PmacProgramDirectory.Read(service);
 
             Assert.IsTrue(directory.IsRead, directory.Error);
             CollectionAssert.AreEqual(new[] { 3, 1000 }, directory.StoredPrograms.ToArray());
+            CollectionAssert.AreEqual(Pages, service.SentCommands);
         }
     }
 }

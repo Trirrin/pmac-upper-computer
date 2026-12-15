@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using UpperComputer.Models;
 using UpperComputer.Models.PathPlanning;
@@ -13,6 +14,8 @@ namespace UpperComputer.Tests.Services
     [TestClass]
     public class PmacMotionExecutorTests
     {
+        private static readonly Regex SelectorWrite = new Regex(@"^I[12]90=", RegexOptions.IgnoreCase);
+
         private sealed class Rig
         {
             public readonly FakePmacService Service = new FakePmacService();
@@ -61,6 +64,12 @@ namespace UpperComputer.Tests.Services
             public string LastCommand
             {
                 get { return Service.SentCommands[Service.SentCommands.Count - 1]; }
+            }
+
+            /// <summary>I190/I290 as the controller holds them.</summary>
+            public string RapidSpeedSelect
+            {
+                get { return Service.VariableResponses["I190 I290"]; }
             }
 
             /// <summary>Puts the axes where the plan has them at planTimeMs (still moving unless the plan is over) and polls once.</summary>
@@ -129,6 +138,20 @@ namespace UpperComputer.Tests.Services
         }
 
         [TestMethod]
+        public void Install_WhileAnotherInstanceOfThisProgramRuns_RefusesBeforeTouchingTheController()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.OtherInstances = delegate { return new[] { 4321, 8765 }; };
+
+            Assert.IsFalse(rig.Executor.Install(rig.Plan, rig.ProgramText, null));
+
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "PID 4321, 8765");
+            Assert.IsFalse(rig.Executor.IsInstalled);
+            Assert.IsEmpty(rig.Service.SentCommands);
+        }
+
+        [TestMethod]
         public void Install_WhileRunning_IsRefused()
         {
             Rig rig = CreateRig();
@@ -168,12 +191,6 @@ namespace UpperComputer.Tests.Services
             AssertStartRefused(rig, "软限位");
 
             FakeStage.SetStage(rig.Service, 0, 0);
-            rig.Service.VariableResponses["I190 I290"] = "1 0";
-            AssertStartRefused(rig, "I190/I290");
-
-            rig.Service.VariableResponses["I190 I290"] = "0 1";
-            AssertStartRefused(rig, "I190/I290 = 0/1");
-
             rig.Service.VariableResponses.Remove("I190 I290");
             AssertStartRefused(rig, "读取 I190/I290 失败");
         }
@@ -187,19 +204,251 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
             Assert.IsTrue(rig.Executor.StatusIsError);
             Assert.IsFalse(rig.Service.SentCommands.Any(c => c.StartsWith("&1B", StringComparison.Ordinal)));
+            Assert.IsEmpty(SelectorWrites(rig), "A start that is refused must leave I190/I290 as they were.");
+        }
+
+        private static List<string> SelectorWrites(Rig rig)
+        {
+            return rig.Service.SentCommands.Where(c => SelectorWrite.IsMatch(c)).ToList();
+        }
+
+        private static void AssertSelectorRestored(Rig rig)
+        {
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+            Assert.IsFalse(rig.Executor.StatusMessage.Contains("未还原"), rig.Executor.StatusMessage);
+        }
+
+        /// <summary>The run ended without the axes being known still, so the operator is told what to write back.</summary>
+        private static void AssertSelectorLeftToTheOperator(Rig rig)
+        {
+            Assert.AreEqual("1 1", rig.RapidSpeedSelect);
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "I190=0 I290=0");
         }
 
         [TestMethod]
-        public void Start_WithoutRapidMoves_DoesNotDependOnTheRapidSpeedSelect()
+        public void Start_WithoutRapidMoves_NeitherReadsNorWritesTheRapidSpeedSelect()
         {
             Rig rig = Rig.Create(new GeoPoint(0, 0), new GeoPoint(50, 0));
             Assert.IsFalse(rig.Plan.Blocks.Any(b => b.Kind == MotionBlockKind.Rapid));
             Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
-            rig.Service.VariableResponses["I190 I290"] = "0 0";
+            rig.Service.VariableResponses.Remove("I190 I290");
 
             Assert.IsNull(rig.Executor.Start(), rig.Executor.StatusMessage);
 
             Assert.AreEqual(MotionExecutorState.Running, rig.Executor.State);
+            Assert.IsFalse(rig.Service.ReadQueries.Contains("I190 I290"), "Without a RAPID move the selectors do not matter.");
+        }
+
+        [TestMethod]
+        public void Start_ForAPlanWithRapidMoves_SetsI190AndI290ToOne_AndRestoresThemOnceTheRunCompletes()
+        {
+            Rig rig = CreateRig();
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect, "Installing the program must not touch the selectors.");
+
+            Assert.IsNull(rig.Executor.Start(), rig.Executor.StatusMessage);
+
+            CollectionAssert.AreEqual(new[] { "I190=1", "I290=1" }, SelectorWrites(rig));
+            Assert.AreEqual("&1B10R", rig.LastCommand, "The selectors are set before the program starts.");
+            Assert.AreEqual("1 1", rig.RapidSpeedSelect);
+
+            rig.AdvanceTo(rig.TotalTimeMs + 200);
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
+            CollectionAssert.AreEqual(new[] { "I190=1", "I290=1", "I190=0", "I290=0" }, SelectorWrites(rig));
+            AssertSelectorRestored(rig);
+        }
+
+        [TestMethod]
+        public void Start_WhenTheSelectorsAreAlreadyOne_WritesNothing()
+        {
+            Rig rig = CreateRig();
+            rig.Service.VariableResponses["I190 I290"] = "1 1";
+            rig.InstallAndStart();
+
+            rig.AdvanceTo(rig.TotalTimeMs + 200);
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
+            Assert.IsEmpty(SelectorWrites(rig));
+            Assert.AreEqual("1 1", rig.RapidSpeedSelect);
+        }
+
+        [TestMethod]
+        public void Finish_WhenTheSelectorsWereNeverChanged_DoesNotReadThemAgain()
+        {
+            Rig rig = CreateRig();
+            rig.Service.VariableResponses["I190 I290"] = "1 1";
+            rig.InstallAndStart();
+            int reads = rig.Service.ReadQueries.Count(q => q == "I190 I290");
+            rig.Service.VariableResponses["I190 I290"] = "ERR003";
+
+            rig.AdvanceTo(rig.TotalTimeMs + 200);
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
+            Assert.IsFalse(rig.Executor.StatusIsError, rig.Executor.StatusMessage);
+            Assert.AreEqual(reads, rig.Service.ReadQueries.Count(q => q == "I190 I290"));
+        }
+
+        [TestMethod]
+        public void Start_WhenOneSelectorIsAlreadyOne_ChangesOnlyTheOther_AndRestoresOnlyIt()
+        {
+            Rig rig = CreateRig();
+            rig.Service.VariableResponses["I190 I290"] = "1 0";
+            rig.InstallAndStart();
+            Assert.AreEqual("1 1", rig.RapidSpeedSelect);
+
+            rig.Executor.BeginStop();
+            Assert.IsTrue(rig.Executor.PollStop(rig.NowMs));
+
+            CollectionAssert.AreEqual(new[] { "I290=1", "I290=0" }, SelectorWrites(rig));
+            Assert.AreEqual("1 0", rig.RapidSpeedSelect);
+            Assert.IsFalse(rig.Executor.StatusMessage.Contains("未还原"), rig.Executor.StatusMessage);
+        }
+
+        [TestMethod]
+        public void Start_WhenTheControllerRefusesTheFirstSelector_DoesNotRun_AndHasNothingToUndo()
+        {
+            Rig rig = CreateRig();
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Service.RejectedCommands.Add("I190=1");
+
+            string error = StartRefusedWithoutRunning(rig, "I190=1");
+
+            CollectionAssert.AreEqual(new[] { "I190=1" }, SelectorWrites(rig));
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+            Assert.IsFalse(error.Contains("未还原"), error);
+        }
+
+        [TestMethod]
+        public void Start_WhenTheControllerRefusesTheSecondSelector_WritesTheFirstBackAndDoesNotRun()
+        {
+            Rig rig = CreateRig();
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Service.RejectedCommands.Add("I290=1");
+
+            string error = StartRefusedWithoutRunning(rig, "I290=1");
+
+            // I290 never left its old value, but writing that value is harmless and keeps the rule simple.
+            CollectionAssert.AreEqual(new[] { "I190=1", "I290=1", "I190=0", "I290=0" }, SelectorWrites(rig));
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+            Assert.IsFalse(error.Contains("未还原"), error);
+        }
+
+        private static string StartRefusedWithoutRunning(Rig rig, string refusedWrite)
+        {
+            string error = rig.Executor.Start();
+
+            Assert.IsNotNull(error);
+            StringAssert.Contains(error, refusedWrite);
+            StringAssert.Contains(error, "ERR003");
+            Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
+            Assert.IsFalse(rig.Service.SentCommands.Contains("&1B10R"));
+            return error;
+        }
+
+        [TestMethod]
+        public void Start_WhenASelectorDoesNotTake_RestoresThemAndDoesNotRun()
+        {
+            Rig rig = CreateRig();
+            rig.Controller.IgnoresRapidSpeedSelectWrites = true;
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+
+            string error = rig.Executor.Start();
+
+            Assert.IsNotNull(error);
+            StringAssert.Contains(error, "I190/I290");
+            Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
+            Assert.IsFalse(rig.Service.SentCommands.Contains("&1B10R"));
+            CollectionAssert.AreEqual(new[] { "I190=1", "I290=1", "I190=0", "I290=0" }, SelectorWrites(rig));
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+        }
+
+        [TestMethod]
+        public void Start_WhenTheProgramCannotBeStarted_RestoresTheSelectors()
+        {
+            Rig rig = CreateRig();
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Service.RejectedCommands.Add("&1B10R");
+
+            string error = rig.Executor.Start();
+
+            Assert.IsNotNull(error);
+            StringAssert.Contains(error, "启动程序失败");
+            Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
+            CollectionAssert.AreEqual(new[] { "I190=1", "I290=1", "I190=0", "I290=0" }, SelectorWrites(rig));
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+        }
+
+        [TestMethod]
+        public void Stop_RestoresTheSelectorsOnceTheAxesAreStill()
+        {
+            Rig rig = CreateRig();
+            rig.InstallAndStart();
+            FakeStage.SetMoving(rig.Service, true);
+
+            rig.Executor.BeginStop();
+            rig.NowMs += 100;
+            Assert.IsFalse(rig.Executor.PollStop(rig.NowMs));
+            Assert.AreEqual("1 1", rig.RapidSpeedSelect, "Nothing is written while the axes are still moving.");
+
+            FakeStage.SetMoving(rig.Service, false);
+            rig.NowMs += 100;
+            Assert.IsTrue(rig.Executor.PollStop(rig.NowMs));
+
+            List<string> commands = rig.Service.SentCommands;
+            int abort = commands.IndexOf("&1A");
+            Assert.AreEqual("&1\\", commands[abort - 1]);
+            CollectionAssert.AreEqual(new[] { "I190=0", "I290=0" }, commands.Skip(abort + 1).ToList());
+            AssertSelectorRestored(rig);
+        }
+
+        [TestMethod]
+        public void Finish_WhenTheControllerRefusesTheRestore_SaysWhatToRestoreByHand()
+        {
+            Rig rig = CreateRig();
+            rig.InstallAndStart();
+            rig.Service.RejectedCommands.Add("I290=0");
+
+            rig.AdvanceTo(rig.TotalTimeMs + 200);
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
+            Assert.IsTrue(rig.Completions[0].CompletedNormally);
+            Assert.AreEqual("0 1", rig.RapidSpeedSelect, "I190 is written back; I290 is the one the controller refused.");
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "运行完成");
+            // Nothing was read back once a write was refused, so the operator is given both commands.
+            StringAssert.Contains(rig.Executor.StatusMessage, "I190=0 I290=0");
+            StringAssert.Contains(rig.Executor.StatusMessage, "ERR003");
+        }
+
+        [TestMethod]
+        public void Finish_WhenTheRestoreDoesNotReadBack_SaysWhatToRestoreByHand()
+        {
+            Rig rig = CreateRig();
+            rig.InstallAndStart();
+            rig.Controller.IgnoresRapidSpeedSelectWrites = true;
+
+            rig.AdvanceTo(rig.TotalTimeMs + 200);
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
+            Assert.AreEqual("1 1", rig.RapidSpeedSelect);
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "I190=0 I290=0");
+        }
+
+        [TestMethod]
+        public void OnConnectionChanged_WhileRunning_EndsTheRunAndSaysTheSelectorsWereNotRestored()
+        {
+            Rig rig = CreateRig();
+            rig.InstallAndStart();
+
+            rig.Executor.OnConnectionChanged();
+
+            Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
+            Assert.IsFalse(rig.Executor.IsInstalled);
+            AssertSelectorLeftToTheOperator(rig);
         }
 
         [TestMethod]
@@ -261,6 +510,7 @@ namespace UpperComputer.Tests.Services
             Assert.IsFalse(rig.Completions[0].CompletedNormally);
             Assert.IsTrue(rig.Executor.StatusIsError);
             StringAssert.Contains(rig.Completions[0].Message, "到达终点前停止");
+            AssertSelectorRestored(rig);
         }
 
         [TestMethod]
@@ -281,6 +531,7 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
             Assert.IsTrue(rig.Completions[0].CompletedNormally);
             Assert.IsFalse(rig.Executor.StatusIsError);
+            AssertSelectorRestored(rig);
         }
 
         [TestMethod]
@@ -305,6 +556,7 @@ namespace UpperComputer.Tests.Services
             Assert.IsTrue(rig.Service.SentCommands.Contains("&1A"));
             Assert.IsTrue(rig.Executor.StatusIsError);
             StringAssert.Contains(rig.Executor.StatusMessage, "连续读取轴状态失败");
+            AssertSelectorLeftToTheOperator(rig);
         }
 
         [TestMethod]
@@ -319,6 +571,7 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             Assert.IsTrue(rig.Executor.StatusIsError);
             StringAssert.Contains(rig.Executor.StatusMessage, "连接已断开");
+            AssertSelectorLeftToTheOperator(rig);
         }
 
         [TestMethod]
@@ -380,12 +633,13 @@ namespace UpperComputer.Tests.Services
             rig.NowMs += 100;
             Assert.IsTrue(rig.Executor.PollStop(rig.NowMs));
 
-            Assert.AreEqual("&1A", rig.LastCommand);
+            CollectionAssert.Contains(rig.Service.SentCommands, "&1A");
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             Assert.HasCount(1, rig.Completions);
             Assert.IsFalse(rig.Completions[0].CompletedNormally);
             Assert.IsFalse(rig.Executor.StatusIsError);
             StringAssert.Contains(rig.Completions[0].Message, "已停止");
+            AssertSelectorRestored(rig);
         }
 
         [TestMethod]
@@ -404,6 +658,7 @@ namespace UpperComputer.Tests.Services
             StringAssert.Contains(rig.Executor.StatusMessage, "轴已停止于");
             StringAssert.Contains(rig.Executor.StatusMessage, "结束程序的命令未被接受");
             StringAssert.Contains(rig.Executor.StatusMessage, "ERR003");
+            AssertSelectorRestored(rig);
         }
 
         [TestMethod]
@@ -426,6 +681,7 @@ namespace UpperComputer.Tests.Services
 
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             StringAssert.Contains(rig.Completions[0].Message, "已中止");
+            AssertSelectorRestored(rig);
         }
 
         [TestMethod]
@@ -443,6 +699,7 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             Assert.IsTrue(rig.Executor.StatusIsError);
             StringAssert.Contains(rig.Executor.StatusMessage, "未能确认轴已停止");
+            AssertSelectorLeftToTheOperator(rig);
         }
 
         [TestMethod]
@@ -455,7 +712,7 @@ namespace UpperComputer.Tests.Services
 
             rig.Executor.BeginStop();
 
-            Assert.AreEqual("&1A", rig.LastCommand);
+            CollectionAssert.Contains(rig.Service.SentCommands, "&1A");
             Assert.IsFalse(rig.Service.SentCommands.Contains("&1\\"));
             rig.NowMs += 50;
             Assert.IsTrue(rig.Executor.PollStop(rig.NowMs));
@@ -463,6 +720,7 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             Assert.IsFalse(rig.Executor.StatusIsError);
             StringAssert.Contains(rig.Completions[0].Message, "已停止");
+            AssertSelectorRestored(rig);
         }
 
         [TestMethod]
@@ -480,6 +738,7 @@ namespace UpperComputer.Tests.Services
 
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             StringAssert.Contains(rig.Executor.StatusMessage, "已停止");
+            AssertSelectorRestored(rig);
         }
 
         [TestMethod]

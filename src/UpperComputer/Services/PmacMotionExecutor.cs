@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Threading;
 using UpperComputer.Models;
 using UpperComputer.Models.PathPlanning;
@@ -31,6 +32,10 @@ namespace UpperComputer.Services
         private const int MaxConsecutiveReadFailures = 10;
 
         private const int StopPollSleepMs = 20;
+
+        // Ixx90 selects the speed of a RAPID move: at 1 the motor takes Ixx16, which the program header writes.
+        private const double ProgramRapidSpeedSelect = 1.0;
+        private const int RapidMotorCount = 2;
 
         private enum StopPhase
         {
@@ -69,6 +74,10 @@ namespace UpperComputer.Services
         private long _stopStartedMs;
         private string _stopReply;
 
+        // I190/I290 as they were read before the run, once a motor was switched to 1 for it; null again once
+        // they are written back or left to the operator. A motor is written back when its value is not 1.
+        private double[] _rapidSpeedSelectBefore;
+
         public event Action<MotionExecutionProgress> ProgressChanged;
         public event Action<MotionExecutionCompleted> Completed;
 
@@ -98,6 +107,16 @@ namespace UpperComputer.Services
             get { return _plan != null; }
         }
 
+        /// <summary>
+        /// PIDs of other running copies of this program; null skips the check. A copy that is connected
+        /// polls the controller, and PMAC keeps those polls in a program buffer that is open.
+        /// </summary>
+        public Func<IReadOnlyList<int>> OtherInstances
+        {
+            get;
+            set;
+        }
+
         public string StatusMessage
         {
             get { return _statusMessage; }
@@ -124,6 +143,18 @@ namespace UpperComputer.Services
             if (IsActive)
             {
                 SetStatus("程序运行中，不能重新下载", true);
+                return false;
+            }
+
+            IReadOnlyList<int> others = OtherInstances != null ? OtherInstances() : null;
+            if (others != null && others.Count > 0)
+            {
+                SetStatus(
+                    string.Format(
+                        CultureInfo.InvariantCulture,
+                        "检测到另一个上位机实例（PID {0}）。它连着控制器时，状态轮询会被存进正在下载的程序，请先关闭它",
+                        string.Join(", ", others)),
+                    true);
                 return false;
             }
 
@@ -178,7 +209,10 @@ namespace UpperComputer.Services
             _programText = null;
         }
 
-        /// <summary>Checks that the plan can run safely from the current state, then starts the program. Returns null, or why it did not start.</summary>
+        /// <summary>
+        /// Checks that the plan can run safely from the current state, switches I190/I290 to the program's rapid
+        /// speed for a plan with RAPID moves, then starts the program. Returns null, or why it did not start.
+        /// </summary>
         public string Start()
         {
             if (IsActive)
@@ -190,12 +224,21 @@ namespace UpperComputer.Services
             double yMm;
             string error = CheckReadyToStart(out xMm, out yMm);
             string answer;
+            if (error == null)
+            {
+                error = SelectProgramRapidSpeed();
+            }
             if (error == null && !_service.TrySendCommand(Command("B{0}R", _programNumber), out answer))
             {
                 error = "启动程序失败：" + PmacCommandError.Describe(answer);
             }
             if (error != null)
             {
+                string left = RestoreRapidSpeedSelect();
+                if (left != null)
+                {
+                    error += "；" + left;
+                }
                 SetStatus(error, true);
                 return error;
             }
@@ -289,7 +332,8 @@ namespace UpperComputer.Services
                             CultureInfo.InvariantCulture,
                             "程序在到达终点前停止，轴位于 ({0:0.00}, {1:0.00}) mm，请在 Pewin32 中查看控制器状态",
                             xMm,
-                            yMm));
+                            yMm),
+                        true);
                 }
             }
         }
@@ -398,7 +442,8 @@ namespace UpperComputer.Services
                                 "轴已停止于 ({0:0.00}, {1:0.00}) mm，但结束程序的命令未被接受：{2}",
                                 xMm,
                                 yMm,
-                                PmacCommandError.Describe(_stopReply)));
+                                PmacCommandError.Describe(_stopReply)),
+                            true);
                         return true;
                     }
                 }
@@ -412,7 +457,8 @@ namespace UpperComputer.Services
                         _programNumber,
                         _stopEscalated ? "中止" : "停止",
                         xMm,
-                        yMm));
+                        yMm),
+                    true);
                 return true;
             }
 
@@ -514,25 +560,131 @@ namespace UpperComputer.Services
                     limits.YMinMm,
                     limits.YMaxMm);
             }
+            return null;
+        }
 
-            if (_usesRapidMoves)
+        /// <summary>
+        /// Puts I190/I290 to 1, so the RAPID moves of the program take the speed of I116/I216 that its header
+        /// wrote instead of the jog speed, and remembers what to write back. Returns null, or why the program
+        /// must not run.
+        /// </summary>
+        private string SelectProgramRapidSpeed()
+        {
+            if (!_usesRapidMoves)
             {
-                double motor1;
-                double motor2;
-                if (!PmacStageTelemetry.TryReadRapidSpeedSelect(_service, out motor1, out motor2))
+                return null;
+            }
+
+            double motor1;
+            double motor2;
+            if (!PmacStageTelemetry.TryReadRapidSpeedSelect(_service, out motor1, out motor2))
+            {
+                return "读取 I190/I290 失败，不能运行";
+            }
+
+            double[] before = { motor1, motor2 };
+            for (int motor = 1; motor <= RapidMotorCount; motor++)
+            {
+                if (before[motor - 1] == ProgramRapidSpeedSelect)
                 {
-                    return "读取 I190/I290 失败，不能运行";
+                    continue;
                 }
-                if (motor1 != 1.0 || motor2 != 1.0)
+
+                string answer;
+                if (!_service.TrySendCommand(RapidSpeedSelectCommand(motor, ProgramRapidSpeedSelect), out answer))
                 {
                     return string.Format(
                         CultureInfo.InvariantCulture,
-                        "I190/I290 = {0:0.###}/{1:0.###}：空程速度将取自点动速度而不是程序头的设定，不能运行",
-                        motor1,
-                        motor2);
+                        "写入 I{0}90=1 失败，不能运行：{1}",
+                        motor,
+                        PmacCommandError.Describe(answer));
                 }
+                _rapidSpeedSelectBefore = before;
+            }
+
+            if (!ReadsRapidSpeedSelect(ProgramRapidSpeedSelect, ProgramRapidSpeedSelect))
+            {
+                return "写入 I190/I290=1 后读回不是 1/1，不能运行";
             }
             return null;
+        }
+
+        /// <summary>
+        /// Writes back the selectors that <see cref="SelectProgramRapidSpeed"/> changed and reads them back.
+        /// Returns null, or what the operator has to restore by hand.
+        /// </summary>
+        private string RestoreRapidSpeedSelect()
+        {
+            double[] before = _rapidSpeedSelectBefore;
+            _rapidSpeedSelectBefore = null;
+            if (before == null)
+            {
+                return null;
+            }
+
+            List<string> failures = new List<string>();
+            for (int motor = 1; motor <= RapidMotorCount; motor++)
+            {
+                if (before[motor - 1] == ProgramRapidSpeedSelect)
+                {
+                    continue;
+                }
+
+                string answer;
+                if (!_service.TrySendCommand(RapidSpeedSelectCommand(motor, before[motor - 1]), out answer))
+                {
+                    failures.Add(PmacCommandError.Describe(answer));
+                }
+            }
+
+            if (failures.Count == 0 && !ReadsRapidSpeedSelect(before[0], before[1]))
+            {
+                failures.Add("读回值不是运行前的值");
+            }
+            return failures.Count == 0 ? null : NotRestoredMessage(before, string.Join("；", failures));
+        }
+
+        /// <summary>The run ended without the axes being known still, so the selectors are not written.</summary>
+        private string LeaveRapidSpeedSelect()
+        {
+            double[] before = _rapidSpeedSelectBefore;
+            _rapidSpeedSelectBefore = null;
+            return before != null ? NotRestoredMessage(before, "轴未确认停止，未写入") : null;
+        }
+
+        private static string NotRestoredMessage(double[] before, string why)
+        {
+            StringBuilder commands = new StringBuilder();
+            for (int motor = 1; motor <= RapidMotorCount; motor++)
+            {
+                if (before[motor - 1] != ProgramRapidSpeedSelect)
+                {
+                    if (commands.Length > 0)
+                    {
+                        commands.Append(' ');
+                    }
+                    commands.Append(RapidSpeedSelectCommand(motor, before[motor - 1]));
+                }
+            }
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "I190/I290 未还原为运行前的值（{0}），其他程序的空程速度会因此改变，请在 Pewin32 中执行 {1}",
+                why,
+                commands);
+        }
+
+        private bool ReadsRapidSpeedSelect(double motor1, double motor2)
+        {
+            double read1;
+            double read2;
+            return PmacStageTelemetry.TryReadRapidSpeedSelect(_service, out read1, out read2)
+                && read1 == motor1
+                && read2 == motor2;
+        }
+
+        private static string RapidSpeedSelectCommand(int motor, double value)
+        {
+            return string.Format(CultureInfo.InvariantCulture, "I{0}90={1:0.########}", motor, value);
         }
 
         private bool TryReadState(out double xMm, out double yMm, out bool idle)
@@ -557,13 +709,25 @@ namespace UpperComputer.Services
                     "PROG {0} 运行完成，轴位于 ({1:0.00}, {2:0.00}) mm",
                     _programNumber,
                     xMm,
-                    yMm));
+                    yMm),
+                true);
         }
 
-        private void Finish(MotionExecutorState finalState, bool isError, string message)
+        /// <summary>
+        /// Ends the run and writes I190/I290 back. They are written only when <paramref name="axesStill"/> is
+        /// true, which means the axes were seen at rest; otherwise the message names what the operator has to
+        /// restore by hand.
+        /// </summary>
+        private void Finish(MotionExecutorState finalState, bool isError, string message, bool axesStill = false)
         {
             _state = finalState;
             _stopPhase = StopPhase.None;
+            string left = axesStill ? RestoreRapidSpeedSelect() : LeaveRapidSpeedSelect();
+            if (left != null)
+            {
+                isError = true;
+                message += "；" + left;
+            }
             SetStatus(message, isError);
             RaiseProgress();
 

@@ -103,6 +103,7 @@
     <Compile Include="Services\PmacPcommService.cs" />
     <Compile Include="Services\PmacStageTelemetry.cs" />
     <Compile Include="Services\PmacCommandError.cs" />
+    <Compile Include="Services\HostInstances.cs" />
     <Compile Include="Services\PmacMotionExecutor.cs" />
     <Compile Include="Services\JogController.cs" />
     <Compile Include="Services\ICadParser.cs" />

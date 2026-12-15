@@ -118,7 +118,7 @@ namespace UpperComputer.Services.PathPlanning
             }
 
             string desired = PmacProgramText.CanonicalBody(structure);
-            string existing = PmacProgramText.Canonicalize(listed);
+            string existing = PmacProgramText.CanonicalListing(listed);
             bool occupied = existing.Length > 0;
             if (occupied && existing == desired)
             {
@@ -126,7 +126,9 @@ namespace UpperComputer.Services.PathPlanning
             }
             if (occupied && !allowOverwrite)
             {
-                return ProgramInstallResult.Occupied(structure, PmacProgramText.CountLines(listed));
+                return ProgramInstallResult.Occupied(
+                    structure,
+                    PmacProgramText.CountLines(PmacProgramText.WithoutAppendedReturn(listed)));
             }
 
             error = Enter(structure);
@@ -141,36 +143,47 @@ namespace UpperComputer.Services.PathPlanning
                 return ProgramInstallResult.Failed(error);
             }
 
-            string readBack = PmacProgramText.Canonicalize(listed);
+            string readBack = PmacProgramText.CanonicalListing(listed);
             if (readBack != desired)
             {
+                string[] foreign = PmacProgramText.FindForeignLines(desired, listed);
                 return ProgramInstallResult.Mismatch(
                     structure,
                     string.Format(
                         CultureInfo.InvariantCulture,
                         "PROG {0} {1}",
                         structure.ProgramNumber,
-                        PmacProgramText.DescribeMismatch(desired, readBack, structure.Body)),
+                        foreign != null
+                            ? PmacProgramText.DescribeForeignLines(foreign)
+                            : PmacProgramText.DescribeMismatch(desired, readBack, structure.Body)),
                     listed);
             }
             return ProgramInstallResult.Installed(structure, true, listed);
         }
 
+        /// <summary>
+        /// Null when the PROG was listed, and also when PMAC answered ERR003: that is how LIST PROGRAM
+        /// reports a program that does not exist (SRM), which leaves <paramref name="listed"/> empty.
+        /// Otherwise why the PROG could not be read.
+        /// </summary>
         private string ReadList(int programNumber, out string listed)
         {
             string answer;
-            listed = null;
-            if (!_service.TrySendCommand("LIST PROG " + programNumber.ToString(CultureInfo.InvariantCulture), out answer))
+            listed = string.Empty;
+            if (_service.TrySendCommand("LIST PROG " + programNumber.ToString(CultureInfo.InvariantCulture), out answer))
             {
-                return string.Format(
-                    CultureInfo.InvariantCulture,
-                    "读取 PROG {0} 失败：{1}",
-                    programNumber,
-                    PmacCommandError.Describe(answer));
+                listed = answer ?? string.Empty;
+                return null;
             }
-
-            listed = answer ?? string.Empty;
-            return null;
+            if (PmacCommandError.IsError(answer, "003"))
+            {
+                return null;
+            }
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "读取 PROG {0} 失败：{1}",
+                programNumber,
+                PmacCommandError.Describe(answer));
         }
 
         private string Enter(ProgramStructure structure)

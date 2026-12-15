@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using UpperComputer.Services.PathPlanning;
 using UpperComputer.Tests.Helpers;
@@ -62,7 +63,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.AreEqual(1, structure.CoordinateSystem);
             Assert.AreEqual(6, structure.OpenIndex);
             CollectionAssert.AreEqual(Body, structure.Body.Select(s => s.Text).ToArray());
-            Assert.AreEqual("ABSINC(R)FRAX(X,Y)LINEARF25X10.5Y-3DWELL0", PmacProgramText.CanonicalBody(structure));
+            Assert.AreEqual("ABSINC(R)FRAX(X,Y)LINF25X10.5Y-3DWE0", PmacProgramText.CanonicalBody(structure));
         }
 
         [TestMethod]
@@ -89,10 +90,81 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void Canonicalize_IgnoresWhitespaceCaseAndControlCharacters()
+        public void Canonicalize_IgnoresWhitespaceCaseAndControlCharactersAndSpellsKeywordsAsListed()
         {
             Assert.AreEqual("X10Y-3", PmacProgramText.Canonicalize("x 10\r\nY -3\t"));
             Assert.AreEqual(string.Empty, PmacProgramText.Canonicalize(null));
+            Assert.AreEqual("LINRPDDWECIR1CIR2NRMK-1RET", PmacProgramText.Canonicalize("LINEAR RAPID DWELL CIRCLE1 CIRCLE2\nnormal k-1 return"));
+            Assert.AreEqual(PmacProgramText.Canonicalize("LINEAR\r\nDWELL 0"), PmacProgramText.Canonicalize("lin\ndwe0"));
+        }
+
+        [TestMethod]
+        public void WithoutAppendedReturn_DropsOnlyTheReturnThatCloseAppends()
+        {
+            // Layout of a LIST PROG reply from the Clipper, 2026-12-15: one statement per line, ending with RET.
+            Assert.AreEqual("ABS\nX10.5Y-3", PmacProgramText.WithoutAppendedReturn("ABS\nX10.5Y-3\nRET\n"));
+            Assert.AreEqual("ABS\nRET", PmacProgramText.WithoutAppendedReturn("ABS\nRET\nRET\n"));
+            Assert.AreEqual(string.Empty, PmacProgramText.WithoutAppendedReturn("RET\n"));
+            Assert.AreEqual("ABS\n", PmacProgramText.WithoutAppendedReturn("ABS\n"));
+            Assert.AreEqual(string.Empty, PmacProgramText.WithoutAppendedReturn(null));
+        }
+
+        [TestMethod]
+        public void FindForeignLines_NamesTheLinesTheBodyDoesNotHold_WhenTheBodyIsOtherwiseIntact()
+        {
+            string body = PmacProgramText.CanonicalBody(PmacProgramText.Parse(Program));
+            string intact = "ABS\nINC(R)\nFRAX(X,Y)\nLIN\nF25\nX10.5Y-3\nDWE0\nRET\n";
+
+            // Recorded from the Clipper on 2026-12-15: another client polled while the buffer was open.
+            string[] foreign = PmacProgramText.FindForeignLines(
+                body,
+                "ABS\nINC(R)\nFRAX(X,Y)\nM145M245\nLIN\nM145\nF25\nX10.5Y-3\nDWE0\nRET\n");
+
+            CollectionAssert.AreEqual(new[] { "M145M245", "M145" }, foreign);
+            Assert.IsNull(PmacProgramText.FindForeignLines(body, intact), "Nothing foreign");
+            Assert.IsNull(PmacProgramText.FindForeignLines(body, intact.Replace("FRAX(X,Y)\n", string.Empty)), "A statement is missing");
+            Assert.IsNull(PmacProgramText.FindForeignLines(body, intact.Replace("X10.5", "X99")), "A statement is changed");
+        }
+
+        [TestMethod]
+        public void FindForeignLines_OnAListingRecordedFromTheClipper_FindsEveryCommandAnotherClientLeft()
+        {
+            // LIST PROG 10 as the Clipper reported it on 2026-12-15 after a download during which another
+            // client polled the controller.
+            string[] recorded =
+            {
+                "ABS", "INC(R)", "FRAX(X,Y)", "NRMK-1", "TA100", "TS50", "F25", "I192=0", "RPD",
+                "X57.3604Y6.8604", "DWE0", "CIR1", "X31Y70.5I63.6396J63.6396", "X111Y70.5I40J0",
+                "X84.6396Y6.8604I-90J0", "LIN", "X84.2425Y6.4396", "CIR1", "X57.7575Y6.4396I-13.2425J11.7924",
+                "LIN", "X57.3604Y6.8604", "DWE0", "RPD", "X68.1629Y2.9473", "DWE0", "CIR2",
+                "X72.2743Y2.0372I2.1527J-0.0166", "X82.3148Y29.611I-169.6794J77.4006", "CIR1",
+                "X84.9518Y31.1139I2.0746J-0.5752", "CIR2", "X89.0216Y49.3037I2.437J9.0049", "CIR1",
+                "M145M245", "X90.9772Y64.2301I1.3188J7.4185", "M145", "CIR2", "X90.5598Y82.7762I0.7883J9.2955",
+                "CIR1", "X84.9411Y88.4905I-0.6492J4.9811", "CIR2", "X84.943Y97.6411I-31.0558J4.5818",
+                "X73.4143Y108.153I-9.7719J0.8607", "DWE0", "LIN", "X70.8846Y109.9188", "CIR2",
+                "X69.767Y109.4541I-0.4107J-0.5884", "LIN", "X69.2141Y106.2958", "DWE0", "CIR2",
+                "X67.5508Y104.6794I5.9569J-7.794", "LIN", "X64.8513Y100.2342", "CIR1",
+                "X62.6748Y99.9031I-1.2267J0.745", "LIN", "X58.872Y103.2596", "CIR2",
+                "X57.6827Y102.654I-0.4749J-0.538", "LIN", "X58.0458Y98.8163", "CIR1",
+                "X56.1335Y97.3298I-1.4288J-0.1352", "CIR2", "X47.7008Y95.202I-2.6299J-7.3512", "DWE0", "CIR2",
+                "X36.6379Y87.2633I-3.3035J-7.0742", "DWE0", "CIR2", "X37.2217Y76.314I5.8428J-5.1787", "DWE0",
+                "CIR2", "X46.7143Y67.6341I7.7333J-1.0733", "DWE0", "CIR2", "X59.0949Y35.148I35.4023J-5.1102",
+                "CIR1", "X64.7003Y26.6766I-11.5466J-13.7304", "X68.1629Y2.9473I-75.4069J-23.1208",
+                "M145M245", "DWE0", "M145", "RPD", "X69.5108Y93.8691", "DWE0", "CIR1",
+                "X69.5108Y93.8691I0.0296J1.9998", "DWE0", "RET"
+            };
+            string[] foreign = { "M145M245", "M145", "M145M245", "M145" };
+
+            StringBuilder body = new StringBuilder();
+            foreach (string line in recorded)
+            {
+                if (Array.IndexOf(foreign, line) < 0 && line != "RET")
+                {
+                    body.Append(PmacProgramText.Canonicalize(line));
+                }
+            }
+
+            CollectionAssert.AreEqual(foreign, PmacProgramText.FindForeignLines(body.ToString(), string.Join("\n", recorded) + "\n"));
         }
 
         [TestMethod]
@@ -101,8 +173,8 @@ namespace UpperComputer.Tests.Services.PathPlanning
             IReadOnlyList<ProgramStatement> body = PmacProgramText.Parse(Program).Body;
             string expected = PmacProgramText.CanonicalBody(PmacProgramText.Parse(Program));
 
-            string changed = PmacProgramText.DescribeMismatch(expected, "ABSINC(R)FRAX(X,Y)LINEARF25X99Y-3DWELL0", body);
-            StringAssert.Contains(changed, "自第 6 个语句「X 10.5 Y -3」起：应为 …10.5Y-3DWELL0…，实为 …99Y-3DWELL0…");
+            string changed = PmacProgramText.DescribeMismatch(expected, "ABSINC(R)FRAX(X,Y)LINF25X99Y-3DWE0", body);
+            StringAssert.Contains(changed, "自第 6 个语句「X 10.5 Y -3」起：应为 …10.5Y-3DWE0…，实为 …99Y-3DWE0…");
 
             StringAssert.Contains(PmacProgramText.DescribeMismatch(expected, string.Empty, body), "回读内容为空");
             StringAssert.Contains(PmacProgramText.DescribeMismatch(expected, expected + "ENDPROG", body), "多出");
@@ -112,6 +184,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
         [TestMethod]
         public void Install_EntersTheStatementsInOrderWithoutCommentsAndReadsThemBack()
         {
+            // No PROG 10 yet: the controller refuses the first LIST PROG 10 with ERR003, which is an empty slot.
             FakePmacService service = new FakePmacService();
             FakeStage.SetStage(service, 0, 0);
             FakePmacController controller = new FakePmacController(service);
@@ -119,6 +192,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
 
             Assert.IsTrue(result.Success, result.Message);
+            Assert.IsFalse(result.SlotOccupied);
             Assert.AreEqual(10, result.ProgramNumber);
             Assert.AreEqual(1, result.CoordinateSystem);
             StringAssert.Contains(result.Message, "7 条语句");
@@ -128,7 +202,37 @@ namespace UpperComputer.Tests.Services.PathPlanning
             expected.AddRange(Statements);
             expected.Add("LIST PROG 10");
             CollectionAssert.AreEqual(expected, service.SentCommands);
-            CollectionAssert.AreEqual(Body, controller.GetProgram(10));
+            CollectionAssert.AreEqual(Body, controller.GetProgram(10).Take(Body.Length).ToArray());
+        }
+
+        [TestMethod]
+        public void Install_WhenTheListingUsesLongKeywords_IsStillTheSameProgram()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+
+            // I9 = 1 or 3 makes PMAC report the long forms.
+            controller.ListingTransform = listed => listed.Replace("LIN", "LINEAR").Replace("DWE", "DWELL");
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsTrue(result.Success, result.Message);
+        }
+
+        [TestMethod]
+        public void Install_WhenTheProgramIsMissingAfterEntry_ReportsAnEmptyReadBack()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.ListErrorReply = "\aERR003\r\n";
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            Assert.IsFalse(result.SlotOccupied);
+            Assert.AreEqual("PROG 10 回读内容为空，控制器没有保存下载的程序", result.Message);
         }
 
         [TestMethod]
@@ -154,7 +258,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacService service = new FakePmacService();
             FakeStage.SetStage(service, 0, 0);
             FakePmacController controller = new FakePmacController(service);
-            controller.SetProgram(10, "RAPID", "X 5 Y 5");
+            controller.SetProgram(10, "RAPID", "X 5 Y 5", "RETURN");
             PmacProgramInstaller installer = new PmacProgramInstaller(service);
 
             ProgramInstallResult refused = installer.Install(Program, false);
@@ -164,12 +268,12 @@ namespace UpperComputer.Tests.Services.PathPlanning
             StringAssert.Contains(refused.Message, "PROG 10");
             StringAssert.Contains(refused.Message, "2 行");
             CollectionAssert.AreEqual(new[] { "LIST PROG 10" }, service.SentCommands);
-            CollectionAssert.AreEqual(new[] { "RAPID", "X 5 Y 5" }, controller.GetProgram(10));
+            CollectionAssert.AreEqual(new[] { "RAPID", "X 5 Y 5", "RETURN" }, controller.GetProgram(10));
 
             ProgramInstallResult replaced = installer.Install(Program, true);
 
             Assert.IsTrue(replaced.Success, replaced.Message);
-            CollectionAssert.AreEqual(Body, controller.GetProgram(10));
+            CollectionAssert.AreEqual(Body, controller.GetProgram(10).Take(Body.Length).ToArray());
         }
 
         [TestMethod]
@@ -207,7 +311,13 @@ namespace UpperComputer.Tests.Services.PathPlanning
             expected.AddRange(statements);
             expected.AddRange(new[] { "CLOSE", "OPEN PROG 10 CLEAR", "CLOSE" });
             CollectionAssert.AreEqual(expected, service.SentCommands);
-            Assert.IsEmpty(controller.GetProgram(10));
+
+            // The slot now holds nothing that could need overwriting.
+            controller.RejectedStatement = null;
+            ProgramInstallResult retry = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsTrue(retry.Success, retry.Message);
+            Assert.IsFalse(retry.SlotOccupied);
         }
 
         [TestMethod]
@@ -242,6 +352,26 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsFalse(result.SlotOccupied);
             StringAssert.Contains(result.Message, "第 6 个语句");
             StringAssert.Contains(result.ReadbackText, "X 99");
+        }
+
+        [TestMethod]
+        public void Install_WhenAnotherClientPolledDuringEntry_NamesTheCommandsItLeftInTheProgram()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.Intruders.Add(2, "M145 M245");
+            controller.Intruders.Add(3, "M145");
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            Assert.IsFalse(result.SlotOccupied);
+            StringAssert.Contains(result.Message, "PROG 10");
+            StringAssert.Contains(result.Message, "不属于本程序的命令");
+            StringAssert.Contains(result.Message, "「M145 M245」「M145」");
+            StringAssert.Contains(result.Message, "其他客户端");
+            StringAssert.Contains(result.ReadbackText, "M145 M245");
         }
 
         [TestMethod]

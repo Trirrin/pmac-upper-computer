@@ -37,19 +37,7 @@ namespace UpperComputer.Services
         /// </summary>
         public static string Describe(string answer)
         {
-            StringBuilder cleaned = new StringBuilder();
-            if (answer != null)
-            {
-                for (int i = 0; i < answer.Length; i++)
-                {
-                    if (!char.IsControl(answer[i]))
-                    {
-                        cleaned.Append(answer[i]);
-                    }
-                }
-            }
-
-            string text = cleaned.ToString().Trim();
+            string text = StripControlCharacters(answer).Trim();
             if (text.Length == 0)
             {
                 return "控制器无应答";
@@ -66,6 +54,28 @@ namespace UpperComputer.Services
             return Meanings.TryGetValue(code, out meaning)
                 ? "ERR" + code + "：" + meaning
                 : "ERR" + code;
+        }
+
+        /// <summary>True when PMAC rejected the command with this ERR code.</summary>
+        public static bool IsError(string answer, string code)
+        {
+            return Regex.IsMatch(StripControlCharacters(answer), @"\bERR\s*" + code + @"\b", RegexOptions.IgnoreCase);
+        }
+
+        private static string StripControlCharacters(string answer)
+        {
+            StringBuilder cleaned = new StringBuilder();
+            if (answer != null)
+            {
+                for (int i = 0; i < answer.Length; i++)
+                {
+                    if (!char.IsControl(answer[i]))
+                    {
+                        cleaned.Append(answer[i]);
+                    }
+                }
+            }
+            return cleaned.ToString();
         }
     }
 }
