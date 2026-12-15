@@ -24,7 +24,7 @@
 
 ## 2. 编译
 
-用 Visual Studio 打开 `UpperComputer.sln`，确认平台为 **x86**，将 `UpperComputer` 设为启动项目后按 F5 运行。
+用 Visual Studio 打开 `UpperComputer.sln`，确认平台为 **x86**，将 `UpperComputer` 设为启动项目后按 F5 运行。exe 的清单（`src\UpperComputer\app.manifest`）声明了 `requireAdministrator`，启动时会弹出 UAC 申请管理员权限：PcommServer COM 组件只在提权进程里能创建，非提权时报 `0x80080005`。调试提权运行的程序要求 Visual Studio 本身以管理员身份运行。
 
 命令行编译整个解决方案（含独立测试工程，需先还原 NuGet 测试包）：
 
@@ -60,6 +60,8 @@ PowerShell 调用请用 `Start-Process -Wait -PassThru` 再取 `ExitCode`，直�
 $p = Start-Process "src\UpperComputer\bin\x86\Debug\UpperComputer.exe" -ArgumentList @('--parse','Samples\sample.dxf','parse.txt') -Wait -PassThru
 $p.ExitCode
 ```
+
+exe 的清单要求管理员权限，上述入口同样受约束，但它们本身不碰控制器、不需要管理员权限：在**管理员 PowerShell** 里可直接运行；在非提权的 PowerShell 里，每次 `Start-Process` 都会弹 UAC，无人值守脚本要先设置 `$env:__COMPAT_LAYER = 'RunAsInvoker'`（让这次启动不提权）再调用。
 
 ---
 
@@ -99,7 +101,7 @@ UI 测试类统一标注 `[STATestClass]`，通过 `Helpers/TestCanvas` 与 `Hel
 
 | 步骤 | 操作 | 预期结果 |
 | --- | --- | --- |
-| 1 | 双击 exe 启动 | 界面原始比例 10 px/mm，网格 1 mm，右侧状态面板的"当前坐标"与"回零状态"为 `N/A`（未连接下位机） |
+| 1 | 双击 exe 启动，在 UAC 提示里点"是" | 界面原始比例 10 px/mm，网格 1 mm，右侧状态面板的"当前坐标"与"回零状态"为 `N/A`（未连接下位机） |
 | 2 | 左侧点"直线"，在画布上按住左键拖 | 拖拽时虚线预览，松开后生成实线，图元数 +1 |
 | 3 | 点"圆"，从圆心向外拖 | 预览圆随半径变化，松开生成圆 |
 | 4 | 点"圆弧"，依次点起点、终点、弧上一点 | 第 1 点后有弦预览；第 2 点后直接按三点实时预览弧与半径；第 3 点落下生成圆弧 |
