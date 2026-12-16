@@ -96,6 +96,8 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.AreEqual(string.Empty, PmacProgramText.Canonicalize(null));
             Assert.AreEqual("LINRPDDWECIR1CIR2NRMK-1RET", PmacProgramText.Canonicalize("LINEAR RAPID DWELL CIRCLE1 CIRCLE2\nnormal k-1 return"));
             Assert.AreEqual(PmacProgramText.Canonicalize("LINEAR\r\nDWELL 0"), PmacProgramText.Canonicalize("lin\ndwe0"));
+            // A listing packs the parts of a statement, also when I9 makes it report the long forms.
+            Assert.AreEqual("LINX10Y10DWE0", PmacProgramText.Canonicalize("LINEARX10Y10\nDWELL0"));
         }
 
         [TestMethod]
@@ -184,7 +186,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
         [TestMethod]
         public void Install_EntersTheStatementsInOrderWithoutCommentsAndReadsThemBack()
         {
-            // No PROG 10 yet: the controller refuses the first LIST PROG 10 with ERR003, which is an empty slot.
+            // No PROG 10 yet: the controller refuses the first page with ERR003, which is an empty slot.
             FakePmacService service = new FakePmacService();
             FakeStage.SetStage(service, 0, 0);
             FakePmacController controller = new FakePmacController(service);
@@ -198,9 +200,11 @@ namespace UpperComputer.Tests.Services.PathPlanning
             StringAssert.Contains(result.Message, "7 条语句");
             StringAssert.Contains(result.Message, "已下载");
 
-            List<string> expected = new List<string> { "LIST PROG 10" };
+            // The eight stored lines take 13 of the 64 words asked for, so one page holds them all; the page
+            // then repeated from its last line brings nothing more.
+            List<string> expected = new List<string> { "LIST PROG 10,0,64" };
             expected.AddRange(Statements);
-            expected.Add("LIST PROG 10");
+            expected.AddRange(new[] { "LIST PROG 10,0,64", "LIST PROG 10,12,64" });
             CollectionAssert.AreEqual(expected, service.SentCommands);
             CollectionAssert.AreEqual(Body, controller.GetProgram(10).Take(Body.Length).ToArray());
         }
@@ -249,7 +253,15 @@ namespace UpperComputer.Tests.Services.PathPlanning
 
             Assert.IsTrue(again.Success, again.Message);
             StringAssert.Contains(again.Message, "未重新下载");
-            CollectionAssert.AreEqual(new[] { "LIST PROG 10" }, service.SentCommands);
+            AssertOnlyListingPages(service, 10);
+        }
+
+        private static void AssertOnlyListingPages(FakePmacService service, int programNumber)
+        {
+            Assert.IsTrue(service.SentCommands.Count > 0, "No page of the listing was asked for");
+            Assert.IsTrue(
+                service.SentCommands.All(command => command.StartsWith("LIST PROG " + programNumber + ",", StringComparison.Ordinal)),
+                "Asked for: " + string.Join(" | ", service.SentCommands));
         }
 
         [TestMethod]
@@ -267,13 +279,69 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsTrue(refused.SlotOccupied);
             StringAssert.Contains(refused.Message, "PROG 10");
             StringAssert.Contains(refused.Message, "2 行");
-            CollectionAssert.AreEqual(new[] { "LIST PROG 10" }, service.SentCommands);
+            AssertOnlyListingPages(service, 10);
             CollectionAssert.AreEqual(new[] { "RAPID", "X 5 Y 5", "RETURN" }, controller.GetProgram(10));
 
             ProgramInstallResult replaced = installer.Install(Program, true);
 
             Assert.IsTrue(replaced.Success, replaced.Message);
             CollectionAssert.AreEqual(Body, controller.GetProgram(10).Take(Body.Length).ToArray());
+        }
+
+        [TestMethod]
+        public void Install_WhenTheListingRunsPastOneTransferBlock_ReadsItBackPageByPage()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(LongProgram(400), false);
+
+            Assert.IsTrue(result.Success, result.Message);
+            StringAssert.Contains(result.Message, "403 条语句");
+            Assert.IsTrue(service.SentCommands.Where(command => command.StartsWith("LIST PROG")).All(command => command.StartsWith("LIST PROG 10,")),
+                "Every read of the listing asks for a page");
+            CollectionAssert.AreEqual(LongProgramBody(400).Concat(new[] { "RETURN" }).ToArray(), controller.GetProgram(10));
+        }
+
+        [TestMethod]
+        public void Install_WhenTheSlotHoldsAProgramLongerThanOneTransferBlock_ReportsItOccupied()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            string[] stored = Enumerable.Range(1, 400).Select(i => "X " + i + " Y " + -i).ToArray();
+            controller.SetProgram(10, stored);
+            PmacProgramInstaller installer = new PmacProgramInstaller(service);
+
+            ProgramInstallResult refused = installer.Install(LongProgram(300), false);
+
+            Assert.IsFalse(refused.Success);
+            Assert.IsTrue(refused.SlotOccupied, refused.Message);
+            StringAssert.Contains(refused.Message, "400 行");
+            Assert.IsFalse(service.SentCommands.Contains("OPEN PROG 10 CLEAR"));
+            CollectionAssert.AreEqual(stored, controller.GetProgram(10));
+
+            ProgramInstallResult replaced = installer.Install(LongProgram(300), true);
+
+            Assert.IsTrue(replaced.Success, replaced.Message);
+        }
+
+        /// <summary>A program of <paramref name="moves"/> straight moves; a few hundred make a listing longer than one transfer block.</summary>
+        private static string LongProgram(int moves)
+        {
+            return "&1\r\nOPEN PROG 10 CLEAR\r\n" + string.Join("\r\n", LongProgramBody(moves)) + "\r\nCLOSE\r\n";
+        }
+
+        private static string[] LongProgramBody(int moves)
+        {
+            List<string> body = new List<string> { "LINEAR", "F 25" };
+            for (int i = 1; i <= moves; i++)
+            {
+                body.Add("X " + i + " Y " + -i);
+            }
+            body.Add("DWELL 0");
+            return body.ToArray();
         }
 
         [TestMethod]
@@ -307,7 +375,8 @@ namespace UpperComputer.Tests.Services.PathPlanning
 
             List<string> statements = Statements.Take(12).ToList();
             statements.Add("X 10.5 Y -3");
-            List<string> expected = new List<string> { "LIST PROG 10" };
+            // The slot is empty, so one refused page is all the read before the entry.
+            List<string> expected = new List<string> { "LIST PROG 10,0,64" };
             expected.AddRange(statements);
             expected.AddRange(new[] { "CLOSE", "OPEN PROG 10 CLEAR", "CLOSE" });
             CollectionAssert.AreEqual(expected, service.SentCommands);
@@ -344,14 +413,14 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacService service = new FakePmacService();
             FakeStage.SetStage(service, 0, 0);
             FakePmacController controller = new FakePmacController(service);
-            controller.ListingTransform = listed => listed.Replace("X 10.5", "X 99");
+            controller.ListingTransform = listed => listed.Replace("X10.5", "X99");
 
             ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
 
             Assert.IsFalse(result.Success);
             Assert.IsFalse(result.SlotOccupied);
             StringAssert.Contains(result.Message, "第 6 个语句");
-            StringAssert.Contains(result.ReadbackText, "X 99");
+            StringAssert.Contains(result.ReadbackText, "X99");
         }
 
         [TestMethod]
@@ -369,9 +438,9 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsFalse(result.SlotOccupied);
             StringAssert.Contains(result.Message, "PROG 10");
             StringAssert.Contains(result.Message, "不属于本程序的命令");
-            StringAssert.Contains(result.Message, "「M145 M245」「M145」");
+            StringAssert.Contains(result.Message, "「M145M245」「M145」");
             StringAssert.Contains(result.Message, "其他客户端");
-            StringAssert.Contains(result.ReadbackText, "M145 M245");
+            StringAssert.Contains(result.ReadbackText, "M145M245");
         }
 
         [TestMethod]

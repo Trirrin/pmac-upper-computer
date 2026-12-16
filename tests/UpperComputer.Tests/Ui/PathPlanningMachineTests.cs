@@ -126,7 +126,7 @@ namespace UpperComputer.Tests.Ui
                 bench.Pmac.SentCommands.Clear();
                 bench.Form.InstallButton.PerformClick();
                 Assert.HasCount(2, bench.OverwritePrompts);
-                CollectionAssert.AreEqual(new[] { "LIST PROG 10" }, bench.Pmac.SentCommands);
+                Assert.IsTrue(bench.Pmac.SentCommands.All(command => command.StartsWith("LIST PROG 10,", StringComparison.Ordinal)));
                 StringAssert.Contains(bench.Form.MachineStatusLabel.Text, "未重新下载");
             }
         }

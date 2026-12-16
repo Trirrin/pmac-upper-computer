@@ -84,6 +84,7 @@
     <Compile Include="Services\PathPlanning\BoundsAndPmacEmitterTests.cs" />
     <Compile Include="Services\PathPlanning\TrajectoryComparerAndStreamingTests.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramInstallerTests.cs" />
+    <Compile Include="Services\PathPlanning\PmacListingReaderTests.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramDirectoryTests.cs" />
     <Compile Include="Services\PathPlanning\MachineSettingsStoreTests.cs" />
     <Compile Include="Ui\CanvasDrawingTests.cs" />

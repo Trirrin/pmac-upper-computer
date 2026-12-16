@@ -23,6 +23,12 @@ namespace UpperComputer.Tests.Helpers
         /// <summary>Commands the controller refuses, answered the way PMAC reports a command error with I6=1.</summary>
         public HashSet<string> RejectedCommands { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// A reply longer than this does not come back whole from the controller. TrySendCommand then
+        /// reports a cut transmission the way PcommServer does without COMM_EOT: false, no answer.
+        /// </summary>
+        public int MaxReplyCharacters { get; set; } = int.MaxValue;
+
         public bool Connect()
         {
             IsConnected = ConnectResult;
@@ -62,6 +68,11 @@ namespace UpperComputer.Tests.Helpers
                 return false;
             }
             answer = CommandHandler != null ? CommandHandler(command) : string.Empty;
+            if (answer != null && answer.Length > MaxReplyCharacters)
+            {
+                answer = null;
+                return false;
+            }
             return PmacPcommService.IsCleanAck(unchecked((int)0x80000000), answer);
         }
 

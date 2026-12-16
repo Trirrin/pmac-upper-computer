@@ -80,8 +80,10 @@ namespace UpperComputer.Services.PathPlanning
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // The second spelling the SRM gives these keywords is the one LIST reports while I9 is 0 or 2.
+        // Nothing has to follow the keyword: a listing packs the parts of a statement together, so the
+        // long form of DWELL 0 reads DWELL0.
         private static readonly Regex LongKeyword = new Regex(
-            @"\b(LINEAR|RAPID|DWELL|CIRCLE1|CIRCLE2|RETURN|NORMAL)\b",
+            @"\b(LINEAR|RAPID|DWELL|CIRCLE1|CIRCLE2|RETURN|NORMAL)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Dictionary<string, string> ShortForms =

@@ -15,7 +15,7 @@ namespace UpperComputer.Services.PathPlanning
         public int CoordinateSystem { get; }
         public string Message { get; }
 
-        /// <summary>Latest LIST reply for the PROG, kept so a mismatch can be diagnosed from the controller's own text.</summary>
+        /// <summary>Latest listing read for the PROG, kept so a mismatch can be diagnosed from the controller's own text.</summary>
         public string ReadbackText { get; }
 
         private ProgramInstallResult(
@@ -111,7 +111,7 @@ namespace UpperComputer.Services.PathPlanning
             }
 
             string listed;
-            string error = ReadList(structure.ProgramNumber, out listed);
+            string error = PmacListingReader.Read(_service, structure.ProgramNumber, out listed);
             if (error != null)
             {
                 return ProgramInstallResult.Failed(error);
@@ -137,7 +137,7 @@ namespace UpperComputer.Services.PathPlanning
                 return ProgramInstallResult.Failed(error);
             }
 
-            error = ReadList(structure.ProgramNumber, out listed);
+            error = PmacListingReader.Read(_service, structure.ProgramNumber, out listed);
             if (error != null)
             {
                 return ProgramInstallResult.Failed(error);
@@ -159,31 +159,6 @@ namespace UpperComputer.Services.PathPlanning
                     listed);
             }
             return ProgramInstallResult.Installed(structure, true, listed);
-        }
-
-        /// <summary>
-        /// Null when the PROG was listed, and also when PMAC answered ERR003: that is how LIST PROGRAM
-        /// reports a program that does not exist (SRM), which leaves <paramref name="listed"/> empty.
-        /// Otherwise why the PROG could not be read.
-        /// </summary>
-        private string ReadList(int programNumber, out string listed)
-        {
-            string answer;
-            listed = string.Empty;
-            if (_service.TrySendCommand("LIST PROG " + programNumber.ToString(CultureInfo.InvariantCulture), out answer))
-            {
-                listed = answer ?? string.Empty;
-                return null;
-            }
-            if (PmacCommandError.IsError(answer, "003"))
-            {
-                return null;
-            }
-            return string.Format(
-                CultureInfo.InvariantCulture,
-                "读取 PROG {0} 失败：{1}",
-                programNumber,
-                PmacCommandError.Describe(answer));
         }
 
         private string Enter(ProgramStructure structure)

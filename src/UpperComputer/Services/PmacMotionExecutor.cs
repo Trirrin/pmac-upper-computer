@@ -127,7 +127,7 @@ namespace UpperComputer.Services
             get { return _statusIsError; }
         }
 
-        /// <summary>Latest LIST PROG reply seen while installing, for diagnosing a read-back mismatch.</summary>
+        /// <summary>Latest listing read while installing, for diagnosing a read-back mismatch.</summary>
         public string LastReadbackText
         {
             get;

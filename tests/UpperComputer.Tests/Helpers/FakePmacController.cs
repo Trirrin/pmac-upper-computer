@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using UpperComputer.Models;
@@ -10,17 +9,23 @@ namespace UpperComputer.Tests.Helpers
 {
     /// <summary>
     /// Minimal model of PMAC program-buffer entry behind <see cref="FakePmacService"/>: OPEN PROG, statement
-    /// entry while a buffer is open, CLOSE, LIST PROG, and the program table read by PmacProgramDirectory.
-    /// Follows the Clipper as measured on 2026-12-15 (I9 = 2): a PROG that does not exist is refused with
-    /// ERR003, keywords are reported in short form, CLOSE stores a closing RETURN, and a command that reaches
-    /// the controller while a buffer is open is kept in the program.
+    /// entry while a buffer is open, CLOSE, the paged LIST PROG of PmacListingReader, and the program table
+    /// read by PmacProgramDirectory. Follows the Clipper as measured on 2026-12-15 and 2026-12-16 (I9 = 2):
+    /// a PROG that does not exist, and a page that starts past the last word of one, are refused with ERR003;
+    /// keywords are reported in short form and the tokens of a statement packed without spaces; CLOSE stores
+    /// a closing RETURN; and a command that reaches the controller while a buffer is open is kept in the
+    /// program.
     /// </summary>
     internal sealed class FakePmacController
     {
         private const int TableAddress = 0x003000;
 
+        // One transfer block holds 1400 characters. A longer reply is cut, or loses characters on the
+        // way while still reporting the end of the transmission (Clipper, 2026-12-15 and 2026-12-16).
+        private const int TransferBlockCharacters = 1400;
+
         private static readonly Regex OpenProgPattern = new Regex(@"^OPEN PROG (\d+)", RegexOptions.IgnoreCase);
-        private static readonly Regex ListProgPattern = new Regex(@"^LIST PROG (\d+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex ListProgPattern = new Regex(@"^LIST PROG (\d+),(\d+),(\d+)$", RegexOptions.IgnoreCase);
         private static readonly Regex ReadTablePattern = new Regex(@"^RHX:\$([0-9A-F]{6}),(\d+)$", RegexOptions.IgnoreCase);
         private static readonly Regex LongKeyword = new Regex(@"\b(LINEAR|RAPID|DWELL|CIRCLE1|CIRCLE2|RETURN|NORMAL)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex RapidSpeedSelectWrite = new Regex(@"^I([12])90=([-+0-9.]+)$", RegexOptions.IgnoreCase);
@@ -47,6 +52,7 @@ namespace UpperComputer.Tests.Helpers
         public FakePmacController(FakePmacService service)
         {
             _service = service;
+            service.MaxReplyCharacters = TransferBlockCharacters;
             service.CommandHandler = Handle;
         }
 
@@ -56,7 +62,7 @@ namespace UpperComputer.Tests.Helpers
         /// <summary>Reply the controller gives to LIST PROG instead of a listing, such as BEL + ERRnnn.</summary>
         public string ListErrorReply { get; set; }
 
-        /// <summary>Applied to every listing, to reproduce layout differences between stored and listed text.</summary>
+        /// <summary>Applied to every page of a listing, to reproduce layout differences between stored and listed text.</summary>
         public Func<string, string> ListingTransform { get; set; }
 
         /// <summary>
@@ -154,12 +160,62 @@ namespace UpperComputer.Tests.Helpers
             {
                 return "\aERR003\r\n";
             }
-            if (lines.Count == 0)
+            string page = Listing(
+                lines,
+                int.Parse(list.Groups[2].Value, CultureInfo.InvariantCulture),
+                int.Parse(list.Groups[3].Value, CultureInfo.InvariantCulture));
+            if (page == null)
             {
-                return string.Empty;
+                return "\aERR003\r\n";
             }
-            string listed = string.Join("\r\n", lines.Select(Abbreviate).ToArray());
-            return ListingTransform != null ? ListingTransform(listed) : listed;
+            return ListingTransform != null ? ListingTransform(page) : page;
+        }
+
+        // A statement takes one word per token. A start inside a statement lists that statement from
+        // its first word, the length counts words from there, and the statement that runs past the page
+        // end is listed with the tokens that fit.
+        private static string Listing(List<string> lines, int start, int length)
+        {
+            int address = 0;
+            int first = 0;
+            while (first < lines.Count)
+            {
+                string[] opening = Tokens(lines[first]);
+                if (address + opening.Length > start)
+                {
+                    break;
+                }
+                address += opening.Length;
+                first++;
+            }
+            if (first == lines.Count)
+            {
+                return null;
+            }
+
+            int end = address + length;
+            StringBuilder page = new StringBuilder();
+            for (int i = first; i < lines.Count; i++)
+            {
+                string[] tokens = Tokens(lines[i]);
+                if (address >= end)
+                {
+                    break;
+                }
+                page.Append(address.ToString(CultureInfo.InvariantCulture)).Append(':');
+                for (int token = 0; token < tokens.Length && address + token < end; token++)
+                {
+                    page.Append(tokens[token]);
+                }
+                page.Append('\n');
+                address += tokens.Length;
+            }
+            return page.ToString();
+        }
+
+        private static string[] Tokens(string statement)
+        {
+            return Abbreviate(statement).Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
         private static string Abbreviate(string line)
