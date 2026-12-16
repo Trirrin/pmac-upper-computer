@@ -72,6 +72,7 @@
     <Compile Include="Services\HostInstancesTests.cs" />
     <Compile Include="Services\JogControllerTests.cs" />
     <Compile Include="Services\PmacServiceTests.cs" />
+    <Compile Include="Services\PmacHomingCycleTests.cs" />
     <Compile Include="Services\PmacReplyTests.cs" />
     <Compile Include="Services\PmacMotionExecutorTests.cs" />
     <Compile Include="Services\TrajectoryTrackerTests.cs" />
@@ -93,6 +94,7 @@
     <Compile Include="Ui\CoordinateInputPanelTests.cs" />
     <Compile Include="Ui\JogDebugFormTests.cs" />
     <Compile Include="Ui\MainFormTests.cs" />
+    <Compile Include="Ui\MainFormHomingFaultTests.cs" />
     <Compile Include="Ui\MainFormMachineRunTests.cs" />
     <Compile Include="Ui\PathPlanningFormTests.cs" />
     <Compile Include="Ui\PathPlanningMachineTests.cs" />

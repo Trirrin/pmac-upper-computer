@@ -16,6 +16,8 @@ namespace UpperComputer.Ui
         private bool _goZeroActive;
         private double? _savedGoZeroSpeedX;
         private double? _savedGoZeroSpeedY;
+        /// <summary>Set by 回零 and cleared once a poll sees how that cycle ended or the link is dropped.</summary>
+        private bool _homingResultAwaited;
         private PathPlanningForm _pathPlanningForm;
         private string _projectPath;
         private string _toolHint = "就绪";
@@ -23,6 +25,7 @@ namespace UpperComputer.Ui
         private bool _loading;
         private const string BaseTitle = "上位机数控工艺软件";
         private const double GoZeroSpeedMmPerSec = 30.0;
+        private static readonly Color ErrorRed = Color.FromArgb(175, 45, 45);
 
         public MainForm()
             : this(new PmacPcommService())
@@ -550,6 +553,7 @@ namespace UpperComputer.Ui
                 return;
             }
             SetAlarm("已启动回零");
+            _homingResultAwaited = true;
         }
 
         private void btnGoZero_Click(object sender, EventArgs e)
@@ -743,6 +747,62 @@ namespace UpperComputer.Ui
             lblHome.Text = status.IsHomed.HasValue
                 ? (status.IsHomed.Value ? "已回零" : "未回零")
                 : "N/A";
+            UpdateHomingFault(status, connected);
+        }
+
+        /// <summary>
+        /// Keeps the 回零故障 row equal to what homing PLC 14 has latched in P3000 (900 + P3007). The PLC keeps
+        /// it there until P3000 is written again, which 停止 or the next 回零 does. A cycle this window started
+        /// also puts its reason on the canvas notice when it fails; a fault latched before is shown in the row only.
+        /// </summary>
+        private void UpdateHomingFault(MachineStatus status, bool connected)
+        {
+            if (!connected)
+            {
+                _homingResultAwaited = false;
+                ShowHomingFault("N/A", false);
+                return;
+            }
+
+            // An answer that did not come back whole says nothing; what was read before stays.
+            if (!status.HomingState.HasValue)
+            {
+                return;
+            }
+
+            int state = status.HomingState.Value;
+            if (PmacHomingCycle.IsInProgress(state))
+            {
+                ShowHomingFault("无", false);
+                return;
+            }
+
+            bool awaited = _homingResultAwaited;
+            _homingResultAwaited = false;
+
+            int faultCode;
+            if (!PmacHomingCycle.TryGetFaultCode(state, out faultCode))
+            {
+                ShowHomingFault("无", false);
+                return;
+            }
+
+            string reason = state + " " + PmacHomingCycle.DescribeFault(faultCode);
+            ShowHomingFault(reason, true);
+            if (awaited)
+            {
+                SetAlarm("回零故障 " + reason);
+            }
+        }
+
+        private void ShowHomingFault(string text, bool isFault)
+        {
+            if (lblHomeFault.Text != text)
+            {
+                lblHomeFault.Text = text;
+                toolTip1.SetToolTip(lblHomeFault, isFault ? text : string.Empty);
+            }
+            lblHomeFault.ForeColor = isFault ? ErrorRed : SystemColors.ControlText;
         }
 
         private bool IsTextInputFocused()

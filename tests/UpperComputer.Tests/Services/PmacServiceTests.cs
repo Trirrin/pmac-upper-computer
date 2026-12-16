@@ -19,6 +19,7 @@ namespace UpperComputer.Tests.Services
             Assert.IsNull(status.PosX);
             Assert.IsNull(status.PosY);
             Assert.IsNull(status.IsHomed);
+            Assert.IsNull(status.HomingState);
         }
 
         [TestMethod]
@@ -48,6 +49,32 @@ namespace UpperComputer.Tests.Services
             MachineStatus status = PmacStageTelemetry.ReadMachineStatus(service);
 
             Assert.AreEqual(false, status.IsHomed);
+        }
+
+        [TestMethod]
+        public void ReadMachineStatus_WhenConnected_ReportsTheStateOfTheHomingPlc()
+        {
+            FakePmacService service = new FakePmacService { IsConnected = true };
+            service.VariableResponses["P3000"] = "916";
+
+            MachineStatus status = PmacStageTelemetry.ReadMachineStatus(service);
+
+            Assert.AreEqual(916, status.HomingState);
+            CollectionAssert.Contains(service.ReadQueries, "P3000");
+        }
+
+        [TestMethod]
+        public void ReadMachineStatus_WhenTheHomingPlcStateIsNotAWholeNumber_LeavesItUnread()
+        {
+            foreach (string answer in new[] { "", "ERR003", "9.5", "-1" })
+            {
+                FakePmacService service = new FakePmacService { IsConnected = true };
+                service.VariableResponses["P3000"] = answer;
+
+                MachineStatus status = PmacStageTelemetry.ReadMachineStatus(service);
+
+                Assert.IsNull(status.HomingState, "P3000 answered " + answer);
+            }
         }
     }
 }

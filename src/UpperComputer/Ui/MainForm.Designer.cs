@@ -76,6 +76,8 @@ namespace UpperComputer.Ui
         private Label lblPos;
         private Label lblHomeTitle;
         private Label lblHome;
+        private Label lblHomeFaultTitle;
+        private Label lblHomeFault;
         private Label lblCountTitle;
         private Label lblCount;
         private Label lblScaleTitle;
@@ -94,6 +96,7 @@ namespace UpperComputer.Ui
         private ToolStripStatusLabel tsslAlarm;
 
         private System.Windows.Forms.Timer timer1;
+        private ToolTip toolTip1;
 
         protected override void Dispose(bool disposing)
         {
@@ -170,6 +173,8 @@ namespace UpperComputer.Ui
             this.lblPos = new Label();
             this.lblHomeTitle = new Label();
             this.lblHome = new Label();
+            this.lblHomeFaultTitle = new Label();
+            this.lblHomeFault = new Label();
             this.lblCountTitle = new Label();
             this.lblCount = new Label();
             this.lblScaleTitle = new Label();
@@ -186,6 +191,7 @@ namespace UpperComputer.Ui
             this.tsslHint = new ToolStripStatusLabel();
             this.tsslAlarm = new ToolStripStatusLabel();
             this.timer1 = new System.Windows.Forms.Timer(this.components);
+            this.toolTip1 = new ToolTip(this.components);
 
             this.menuStrip1.Items.AddRange(new ToolStripItem[]
             {
@@ -451,11 +457,13 @@ namespace UpperComputer.Ui
             // 状态面板
             this.grpInfo.Dock = DockStyle.Top;
             this.grpInfo.Text = "状态";
-            this.grpInfo.Height = 268;
+            this.grpInfo.Height = 347;
             this.grpInfo.Controls.Add(this.lblPosTitle);
             this.grpInfo.Controls.Add(this.lblPos);
             this.grpInfo.Controls.Add(this.lblHomeTitle);
             this.grpInfo.Controls.Add(this.lblHome);
+            this.grpInfo.Controls.Add(this.lblHomeFaultTitle);
+            this.grpInfo.Controls.Add(this.lblHomeFault);
             this.grpInfo.Controls.Add(this.lblCountTitle);
             this.grpInfo.Controls.Add(this.lblCount);
             this.grpInfo.Controls.Add(this.lblScaleTitle);
@@ -473,18 +481,28 @@ namespace UpperComputer.Ui
             this.lblHome.Text = "N/A";
             this.lblHome.AutoSize = true;
             this.lblHome.Location = new Point(15, 108);
+            this.lblHomeFaultTitle.Text = "回零故障";
+            this.lblHomeFaultTitle.AutoSize = true;
+            this.lblHomeFaultTitle.Location = new Point(15, 144);
+            // The longest reason wraps to two lines. Anything longer is cut by AutoEllipsis and
+            // keeps its full text in the tooltip.
+            this.lblHomeFault.Text = "N/A";
+            this.lblHomeFault.AutoSize = false;
+            this.lblHomeFault.AutoEllipsis = true;
+            this.lblHomeFault.Location = new Point(15, 166);
+            this.lblHomeFault.Size = new Size(182, 36);
             this.lblCountTitle.Text = "图元数量";
             this.lblCountTitle.AutoSize = true;
-            this.lblCountTitle.Location = new Point(15, 144);
+            this.lblCountTitle.Location = new Point(15, 223);
             this.lblCount.Text = "0";
             this.lblCount.AutoSize = true;
-            this.lblCount.Location = new Point(15, 166);
+            this.lblCount.Location = new Point(15, 245);
             this.lblScaleTitle.Text = "显示比例";
             this.lblScaleTitle.AutoSize = true;
-            this.lblScaleTitle.Location = new Point(15, 202);
+            this.lblScaleTitle.Location = new Point(15, 281);
             this.lblScale.Text = "10.00 px/mm";
             this.lblScale.AutoSize = true;
-            this.lblScale.Location = new Point(15, 224);
+            this.lblScale.Location = new Point(15, 303);
 
             // 运动控制面板
             this.grpMotion.Dock = DockStyle.Top;

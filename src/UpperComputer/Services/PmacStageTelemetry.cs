@@ -74,6 +74,30 @@ namespace UpperComputer.Services
             return false;
         }
 
+        /// <summary>
+        /// Reads P3000, the state of homing PLC 14 (see PmacHomingCycle). False when the answer is not a whole
+        /// non-negative number, which no state of that PLC is.
+        /// </summary>
+        public static bool TryReadHomingState(IPmacService service, out int state)
+        {
+            state = 0;
+            if (service == null || !service.IsConnected)
+            {
+                return false;
+            }
+
+            double value;
+            if (!TryParseSingle(service.ReadVariable("P3000"), out value)
+                || value < 0.0
+                || value > int.MaxValue
+                || value != Math.Truncate(value))
+            {
+                return false;
+            }
+            state = (int)value;
+            return true;
+        }
+
         public static bool TryReadJogSpeeds(IPmacService service, out double speedX, out double speedY)
         {
             speedX = 0;
@@ -128,6 +152,12 @@ namespace UpperComputer.Services
             if (TryReadHomed(service, out isHomed))
             {
                 status.IsHomed = isHomed;
+            }
+
+            int homingState;
+            if (TryReadHomingState(service, out homingState))
+            {
+                status.HomingState = homingState;
             }
 
             return status;

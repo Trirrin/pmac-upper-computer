@@ -150,6 +150,13 @@ namespace UpperComputer.Tests.Helpers
             return e.Handled;
         }
 
+        /// <summary>Runs one status-timer tick now, so the window is updated from what the controller answers at this moment.</summary>
+        public void TickStatusTimer()
+        {
+            MethodInfo tick = typeof(MainForm).GetMethod("timer1_Tick", BindingFlags.Instance | BindingFlags.NonPublic);
+            tick.Invoke(this, new object[] { null, EventArgs.Empty });
+        }
+
         public Label FindStatusValueLabel(string title)
         {
             GroupBox statusGroup = FindGroupBox(this, "状态");
