@@ -88,6 +88,8 @@
     <Compile Include="Services\PathPlanning\PmacListingReaderTests.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramDirectoryTests.cs" />
     <Compile Include="Services\PathPlanning\MachineSettingsStoreTests.cs" />
+    <Compile Include="Services\PathPlanning\PmacGatherRunTests.cs" />
+    <Compile Include="Services\PathPlanning\MachineTrajectoryComparisonTests.cs" />
     <Compile Include="Ui\CanvasDrawingTests.cs" />
     <Compile Include="Ui\CanvasSnapTests.cs" />
     <Compile Include="Ui\CanvasViewAndRenderingTests.cs" />
@@ -100,6 +102,7 @@
     <Compile Include="Ui\PathPlanningMachineTests.cs" />
     <Compile Include="Ui\PathPlanningProgramSlotTests.cs" />
     <Compile Include="Ui\PathPlanningMachineSettingsTests.cs" />
+    <Compile Include="Ui\ProfileChartControlTests.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

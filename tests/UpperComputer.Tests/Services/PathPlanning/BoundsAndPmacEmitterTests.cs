@@ -286,7 +286,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void PmacProgramEmitter_EmitGatherAndReturnToOrigin_EmitsExpectedDirectives()
+        public void PmacProgramEmitter_ReturnToOriginAtEnd_EmitsRapidBackToZero()
         {
             List<GeoShape> shapes = new List<GeoShape>
             {
@@ -299,17 +299,12 @@ namespace UpperComputer.Tests.Services.PathPlanning
             {
                 ProgramNumber = 12,
                 EmitSetupHeader = true,
-                EmitGatherCommands = true,
                 ReturnToOriginAtEnd = true
             };
             ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, emitOpt);
 
             Assert.IsTrue(emit.Success);
             Assert.Contains("OPEN PROG 12 CLEAR", emit.ProgramText);
-            Assert.Contains("CMD \"DEL GAT\"", emit.ProgramText);
-            Assert.Contains("CMD \"DEF GAT\"", emit.ProgramText);
-            Assert.Contains("CMD \"GAT\"", emit.ProgramText);
-            Assert.Contains("CMD \"END GAT\"", emit.ProgramText);
             Assert.Contains("X 0 Y 0", emit.ProgramText);
         }
     }

@@ -11,8 +11,9 @@ using UpperComputer.Services.PathPlanning;
 namespace UpperComputer.Services
 {
     /// <summary>
-    /// Installs a planned program in the controller, runs it, and follows the run by polling the motors.
-    /// Every member runs synchronously on the caller's thread, which must own the PcommServer transport.
+    /// Installs a planned program in the controller, runs it, and follows the run by polling the motors
+    /// while the controller gathers the positions of the axes. Every member runs synchronously on the
+    /// caller's thread, which must own the PcommServer transport.
     /// </summary>
     public sealed class PmacMotionExecutor
     {
@@ -68,6 +69,10 @@ namespace UpperComputer.Services
         private int _lastIndex = -1;
         private double _lastXMm;
         private double _lastYMm;
+
+        // The controller's own record of the run; sealed into LastRun when the run ends.
+        private PmacGatherRun _gather;
+        private DateTime _runStartedAt;
 
         private StopPhase _stopPhase;
         private bool _stopEscalated;
@@ -135,6 +140,16 @@ namespace UpperComputer.Services
         }
 
         /// <summary>
+        /// The positions the controller reported during the last run that ended, with the plan it ran. Null
+        /// until a run has ended, and from the moment a new run starts until it ends.
+        /// </summary>
+        public MachineTrajectoryRecord LastRun
+        {
+            get;
+            private set;
+        }
+
+        /// <summary>
         /// Downloads the program and verifies it by read-back. When the PROG holds a different program,
         /// <paramref name="confirmOverwrite"/> decides whether it may be replaced.
         /// </summary>
@@ -157,6 +172,12 @@ namespace UpperComputer.Services
                     true);
                 return false;
             }
+
+            // A gather buffer holds buffer memory the program needs, so the User Manual has the host delete
+            // it before loading. Both commands are accepted when there is nothing to end or to delete.
+            string ignored;
+            _service.TrySendCommand("ENDGATHER", out ignored);
+            _service.TrySendCommand("DELETE GATHER", out ignored);
 
             _plan = null;
             _programText = null;
@@ -211,7 +232,8 @@ namespace UpperComputer.Services
 
         /// <summary>
         /// Checks that the plan can run safely from the current state, switches I190/I290 to the program's rapid
-        /// speed for a plan with RAPID moves, then starts the program. Returns null, or why it did not start.
+        /// speed for a plan with RAPID moves, starts the controller's data gathering, and starts the program.
+        /// Returns null, or why it did not start.
         /// </summary>
         public string Start()
         {
@@ -228,16 +250,27 @@ namespace UpperComputer.Services
             {
                 error = SelectProgramRapidSpeed();
             }
+            if (error == null)
+            {
+                _gather = new PmacGatherRun();
+                error = _gather.Begin(_service, GatheredMs(_plan));
+            }
             if (error == null && !_service.TrySendCommand(Command("B{0}R", _programNumber), out answer))
             {
                 error = "启动程序失败：" + PmacCommandError.Describe(answer);
             }
             if (error != null)
             {
+                string gatherLeft = _gather != null ? _gather.Abandon(_service, IsConnected) : null;
+                _gather = null;
                 string left = RestoreRapidSpeedSelect();
                 if (left != null)
                 {
                     error += "；" + left;
+                }
+                if (gatherLeft != null)
+                {
+                    error += "；" + gatherLeft;
                 }
                 SetStatus(error, true);
                 return error;
@@ -255,9 +288,20 @@ namespace UpperComputer.Services
             _lastYMm = yMm;
             _earlyStopAfterMs = LongestDwellMs(_plan) + EarlyStopExtraMs;
             _state = MotionExecutorState.Running;
+            _runStartedAt = DateTime.Now;
+            LastRun = null;
             SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 运行中", _programNumber), false);
             RaiseProgress();
             return null;
+        }
+
+        /// <summary>
+        /// How long gathering has to be able to run: a quarter longer than the plan takes in the model, in
+        /// case the axes take longer, plus the time the workbench can need to see that the run is over.
+        /// </summary>
+        private static double GatheredMs(MotionPlan plan)
+        {
+            return plan.Statistics.EstimatedDurationSec * 1250.0 + 2000.0 + LongestDwellMs(plan) + EarlyStopExtraMs;
         }
 
         /// <summary>Reads the motors once and updates progress; ends the run when the program completes, stops early, or goes unobserved.</summary>
@@ -714,15 +758,26 @@ namespace UpperComputer.Services
         }
 
         /// <summary>
-        /// Ends the run and writes I190/I290 back. They are written only when <paramref name="axesStill"/> is
-        /// true, which means the axes were seen at rest; otherwise the message names what the operator has to
-        /// restore by hand.
+        /// Ends the run, writes I190/I290 back, and reads what the controller gathered. The selectors are
+        /// written only when <paramref name="axesStill"/> is true, which means the axes were seen at rest;
+        /// otherwise the message names what the operator has to restore by hand. After a disconnect the
+        /// gathered record is lost as well.
         /// </summary>
         private void Finish(MotionExecutorState finalState, bool isError, string message, bool axesStill = false)
         {
             _state = finalState;
             _stopPhase = StopPhase.None;
             string left = axesStill ? RestoreRapidSpeedSelect() : LeaveRapidSpeedSelect();
+            string gatherLeft;
+            LastRun = EndGathering(finalState == MotionExecutorState.Completed, out gatherLeft);
+            if (left == null)
+            {
+                left = gatherLeft;
+            }
+            else if (gatherLeft != null)
+            {
+                left += "；" + gatherLeft;
+            }
             if (left != null)
             {
                 isError = true;
@@ -736,6 +791,28 @@ namespace UpperComputer.Services
             {
                 handler(new MotionExecutionCompleted(finalState == MotionExecutorState.Completed, message));
             }
+        }
+
+        /// <summary>
+        /// Reads what the controller gathered and puts its gather settings back while it still answers.
+        /// <paramref name="left"/> names what could not be done; the record is null when it was not read.
+        /// </summary>
+        private MachineTrajectoryRecord EndGathering(bool completedNormally, out string left)
+        {
+            left = null;
+            if (_gather == null)
+            {
+                return null;
+            }
+
+            PmacGatherRun gather = _gather;
+            _gather = null;
+            if (!IsConnected)
+            {
+                left = gather.Abandon(_service, false);
+                return null;
+            }
+            return gather.Finish(_service, _plan, _programNumber, _runStartedAt, completedNormally, out left);
         }
 
         private void RaiseProgress()

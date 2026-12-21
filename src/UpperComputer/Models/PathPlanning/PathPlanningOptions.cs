@@ -8,7 +8,6 @@ namespace UpperComputer.Models.PathPlanning
         public int ProgramNumber { get; set; } = 10;
         public int CoordinateSystem { get; set; } = 1;
         public bool EmitSetupHeader { get; set; } = true;
-        public bool EmitGatherCommands { get; set; }
         public bool ReturnToOriginAtEnd { get; set; }
 
         public PmacEmitOptions Clone()
@@ -18,7 +17,6 @@ namespace UpperComputer.Models.PathPlanning
                 ProgramNumber = ProgramNumber,
                 CoordinateSystem = CoordinateSystem,
                 EmitSetupHeader = EmitSetupHeader,
-                EmitGatherCommands = EmitGatherCommands,
                 ReturnToOriginAtEnd = ReturnToOriginAtEnd
             };
         }

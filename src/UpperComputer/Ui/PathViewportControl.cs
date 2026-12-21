@@ -26,6 +26,7 @@ namespace UpperComputer.Ui
         private StageBounds _hardLimits = StageBounds.MeasuredHardLimits;
         private MotionPlan _plan;
         private MotionPlan _comparisonPlan;
+        private IReadOnlyList<MachineTrajectorySample> _measuredTrajectory;
         private TrajectorySample _currentSample;
 
         public PathViewportControl()
@@ -83,6 +84,17 @@ namespace UpperComputer.Ui
             }
         }
 
+        /// <summary>The positions the controller reported in a run, drawn under the planned path; null draws none.</summary>
+        public IReadOnlyList<MachineTrajectorySample> MeasuredTrajectory
+        {
+            get { return _measuredTrajectory; }
+            set
+            {
+                _measuredTrajectory = value;
+                Invalidate();
+            }
+        }
+
         public TrajectorySample CurrentSample
         {
             get { return _currentSample; }
@@ -125,6 +137,10 @@ namespace UpperComputer.Ui
             }
 
             DrawRapidMoves(g, layout, _plan);
+            if (_measuredTrajectory != null && _measuredTrajectory.Count > 1)
+            {
+                DrawMeasuredTrajectory(g, layout, _measuredTrajectory);
+            }
             DrawPrimaryPath(g, layout, _plan);
             DrawContourBadges(g, layout, _plan);
             DrawViolations(g, layout, _plan);
@@ -250,6 +266,32 @@ namespace UpperComputer.Ui
             {
                 compPen.DashStyle = DashStyle.Dash;
                 DrawSamplePolyline(g, layout, comparisonPlan.SimulatedTrajectory, compPen, null);
+            }
+        }
+
+        // Wider than the planned path drawn over it, so the measured path shows as a grey edge and stands out
+        // where the two part. RAPID positions break the line: they are not on the drawing.
+        private void DrawMeasuredTrajectory(Graphics g, StageMapLayout layout, IReadOnlyList<MachineTrajectorySample> samples)
+        {
+            using (Pen measuredPen = new Pen(Color.FromArgb(150, 150, 150), 3.2f))
+            {
+                int stride = samples.Count > 6000 ? samples.Count / 4000 : 1;
+                List<PointF> run = new List<PointF>(256);
+                for (int i = 0; i < samples.Count; i += stride)
+                {
+                    if (samples[i].IsRapid)
+                    {
+                        FlushRun(g, run, measuredPen);
+                        continue;
+                    }
+                    run.Add(layout.MachineToPixel(samples[i].XMm, samples[i].YMm));
+                }
+                MachineTrajectorySample last = samples[samples.Count - 1];
+                if ((samples.Count - 1) % stride != 0 && !last.IsRapid)
+                {
+                    run.Add(layout.MachineToPixel(last.XMm, last.YMm));
+                }
+                FlushRun(g, run, measuredPen);
             }
         }
 
@@ -487,9 +529,11 @@ namespace UpperComputer.Ui
 
         private void DrawLegend(Graphics g)
         {
-            string legend = _comparisonPlan != null
-                ? "深实线: 当前路径   灰虚线: 对比/空移   +X 向右, +Y 向下"
-                : "深实线: 加工路径   浅虚线: 空移   +X 向右, +Y 向下";
+            string path = _comparisonPlan != null ? "深实线: 当前路径" : "深实线: 加工路径";
+            string dashed = _comparisonPlan != null ? "灰虚线: 对比/空移" : "浅虚线: 空移";
+            string legend = _measuredTrajectory != null
+                ? path + "   浅灰粗线: 实机轨迹   " + dashed + "   +X 向右, +Y 向下"
+                : path + "   " + dashed + "   +X 向右, +Y 向下";
             using (SolidBrush brush = new SolidBrush(Color.FromArgb(120, 120, 120)))
             {
                 SizeF sz = g.MeasureString(legend, TagFont);

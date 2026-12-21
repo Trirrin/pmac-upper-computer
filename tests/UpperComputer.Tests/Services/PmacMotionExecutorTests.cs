@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -15,6 +16,9 @@ namespace UpperComputer.Tests.Services
     public class PmacMotionExecutorTests
     {
         private static readonly Regex SelectorWrite = new Regex(@"^I[12]90=", RegexOptions.IgnoreCase);
+
+        // The Clipper's servo interrupt of 0.443 ms (I10 = 3713991): I5049 of them pass between two gathered samples.
+        private const double ServoMs = 3713991.0 / 8388608.0;
 
         private sealed class Rig
         {
@@ -72,8 +76,45 @@ namespace UpperComputer.Tests.Services
                 get { return Service.VariableResponses["I190 I290"]; }
             }
 
-            /// <summary>Puts the axes where the plan has them at planTimeMs (still moving unless the plan is over) and polls once.</summary>
-            public void AdvanceTo(double planTimeMs)
+            /// <summary>Plan time up to which the controller has been given gathered samples.</summary>
+            public double GatheredUntilMs { get; private set; }
+
+            /// <summary>The sampling period the controller was given for the run, in milliseconds.</summary>
+            public double SamplePeriodMs
+            {
+                get { return int.Parse(Controller.GatherSetting("I5049"), CultureInfo.InvariantCulture) * ServoMs; }
+            }
+
+            /// <summary>
+            /// Puts the axes where the plan has them at planTimeMs (still moving unless the plan is over)
+            /// and polls once. The offsets are how far the gathered positions lie from where the plan has the axes.
+            /// </summary>
+            public void AdvanceTo(double planTimeMs, double offsetXMm = 0.0, double offsetYMm = 0.0)
+            {
+                TrajectorySample sample = SampleAt(planTimeMs);
+                FakeStage.SetPosition(Service, sample.XMm, sample.YMm);
+                FakeStage.SetMoving(Service, planTimeMs < TotalTimeMs);
+                NowMs = (long)Math.Round(planTimeMs);
+                Poll(offsetXMm, offsetYMm);
+            }
+
+            /// <summary>Polls once; before that the controller has gathered the plan's positions up to the clock's time.</summary>
+            public void Poll(double offsetXMm = 0.0, double offsetYMm = 0.0)
+            {
+                if (Executor.IsActive)
+                {
+                    double periodMs = SamplePeriodMs;
+                    while (GatheredUntilMs + periodMs <= NowMs)
+                    {
+                        GatheredUntilMs += periodMs;
+                        TrajectorySample sample = SampleAt(GatheredUntilMs);
+                        Controller.AddGatheredSample(sample.XMm + offsetXMm, sample.YMm + offsetYMm, sample.XMm, sample.YMm);
+                    }
+                }
+                Executor.Poll();
+            }
+
+            private TrajectorySample SampleAt(double planTimeMs)
             {
                 IReadOnlyList<TrajectorySample> samples = Plan.SimulatedTrajectory;
                 TrajectorySample sample = samples[0];
@@ -81,16 +122,28 @@ namespace UpperComputer.Tests.Services
                 {
                     sample = samples[i];
                 }
-                FakeStage.SetPosition(Service, sample.XMm, sample.YMm);
-                FakeStage.SetMoving(Service, planTimeMs < TotalTimeMs);
-                NowMs = (long)Math.Round(planTimeMs);
-                Executor.Poll();
+                return sample;
             }
 
             public void InstallAndStart()
             {
                 Assert.IsTrue(Executor.Install(Plan, ProgramText, null), Executor.StatusMessage);
                 Assert.IsNull(Executor.Start(), Executor.StatusMessage);
+                GatheredUntilMs = 0;
+
+                // The controller takes its first sample where the axes are when gathering starts.
+                TrajectorySample first = SampleAt(0);
+                Controller.AddGatheredSample(first.XMm, first.YMm, first.XMm, first.YMm);
+            }
+
+            /// <summary>Runs the plan to its end on the model's schedule.</summary>
+            public void RunToTheEnd(double offsetXMm = 0.0, double offsetYMm = 0.0)
+            {
+                for (double t = 100; t < TotalTimeMs; t += 100)
+                {
+                    AdvanceTo(t, offsetXMm, offsetYMm);
+                }
+                AdvanceTo(TotalTimeMs + 200, offsetXMm, offsetYMm);
             }
         }
 
@@ -400,7 +453,9 @@ namespace UpperComputer.Tests.Services
             List<string> commands = rig.Service.SentCommands;
             int abort = commands.IndexOf("&1A");
             Assert.AreEqual("&1\\", commands[abort - 1]);
-            CollectionAssert.AreEqual(new[] { "I190=0", "I290=0" }, commands.Skip(abort + 1).ToList());
+            // The selectors go back first; what the controller gathered is read after them.
+            CollectionAssert.AreEqual(new[] { "I190=0", "I290=0" }, commands.Skip(abort + 1).Take(2).ToList());
+            Assert.AreEqual("ENDGATHER", commands[abort + 3]);
             AssertSelectorRestored(rig);
         }
 
@@ -498,12 +553,12 @@ namespace UpperComputer.Tests.Services
             for (int i = 0; i < 15; i++)
             {
                 rig.NowMs += 100;
-                rig.Executor.Poll();
+                rig.Poll();
             }
             Assert.AreEqual(MotionExecutorState.Running, rig.Executor.State);
 
             rig.NowMs += 100;
-            rig.Executor.Poll();
+            rig.Poll();
 
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             Assert.HasCount(1, rig.Completions);
@@ -525,7 +580,7 @@ namespace UpperComputer.Tests.Services
             for (int i = 0; i < 16; i++)
             {
                 rig.NowMs += 100;
-                rig.Executor.Poll();
+                rig.Poll();
             }
 
             Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
@@ -544,13 +599,13 @@ namespace UpperComputer.Tests.Services
             for (int i = 0; i < 9; i++)
             {
                 rig.NowMs += 100;
-                rig.Executor.Poll();
+                rig.Poll();
             }
             Assert.AreEqual(MotionExecutorState.Running, rig.Executor.State);
             Assert.IsFalse(rig.Service.SentCommands.Contains("&1A"));
 
             rig.NowMs += 100;
-            rig.Executor.Poll();
+            rig.Poll();
 
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             Assert.IsTrue(rig.Service.SentCommands.Contains("&1A"));
@@ -739,6 +794,194 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
             StringAssert.Contains(rig.Executor.StatusMessage, "已停止");
             AssertSelectorRestored(rig);
+        }
+
+        [TestMethod]
+        public void Install_DeletesAGatherBufferThatWasLeftBehind()
+        {
+            Rig rig = CreateRig();
+
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+
+            List<string> commands = rig.Service.SentCommands;
+            Assert.AreEqual("ENDGATHER", commands[0]);
+            Assert.AreEqual("DELETE GATHER", commands[1]);
+        }
+
+        [TestMethod]
+        public void Start_GathersThePositionsOfBothAxesBeforeTheProgramRuns()
+        {
+            Rig rig = CreateRig();
+
+            rig.InstallAndStart();
+
+            Assert.AreEqual("$80008B", rig.Controller.GatherSetting("I5001"));
+            Assert.AreEqual("$80010B", rig.Controller.GatherSetting("I5002"));
+            Assert.AreEqual("$800088", rig.Controller.GatherSetting("I5003"));
+            Assert.AreEqual("$800108", rig.Controller.GatherSetting("I5004"));
+            Assert.AreEqual("$F", rig.Controller.GatherSetting("I5050"));
+            Assert.IsTrue(rig.Controller.IsGathering);
+            Assert.AreEqual(6329 - 64, rig.Controller.GatherBufferWords, "The buffer takes what the controller has free.");
+            Assert.IsNull(rig.Executor.LastRun);
+            List<string> commands = rig.Service.SentCommands;
+            int written = commands.IndexOf("I5001=$80008B");
+            int gather = commands.IndexOf("GATHER");
+            Assert.IsLessThan(gather, written);
+            Assert.IsLessThan(commands.IndexOf("&1B10R"), gather);
+        }
+
+        [TestMethod]
+        public void Finish_KeepsWhatTheControllerGathered_AndLeavesTheControllerAsItWasFound()
+        {
+            Rig rig = Rig.Create(new GeoPoint(0, 0), new GeoPoint(50, 0));
+            rig.InstallAndStart();
+
+            // The axes ran 0.05 mm beside the line they were commanded along.
+            rig.RunToTheEnd(0, 0.05);
+            int gathered = 1 + (int)Math.Floor((rig.TotalTimeMs + 200) / rig.SamplePeriodMs);
+
+            MachineTrajectoryRecord record = rig.Executor.LastRun;
+            Assert.IsNotNull(record, rig.Executor.StatusMessage);
+            Assert.IsFalse(rig.Executor.StatusIsError, rig.Executor.StatusMessage);
+            Assert.IsTrue(record.CompletedNormally);
+            Assert.AreSame(rig.Plan, record.Plan);
+            Assert.AreEqual(10, record.ProgramNumber);
+            Assert.AreEqual(rig.SamplePeriodMs, record.SamplePeriodMs, 1e-12);
+            Assert.IsFalse(record.IsTruncated);
+            Assert.IsTrue(
+                record.Samples.Count == gathered || record.Samples.Count == gathered - 1,
+                string.Format(CultureInfo.InvariantCulture, "{0} samples, one every {1:0.####} ms", record.Samples.Count, record.SamplePeriodMs));
+            Assert.AreEqual(0.0, record.Samples[0].XMm, 1e-9, "The first sample is taken where the axes are when gathering starts.");
+            Assert.AreEqual(0.0, record.Samples[0].YMm, 1e-9);
+            for (int i = 1; i < record.Samples.Count; i++)
+            {
+                MachineTrajectorySample sample = record.Samples[i];
+                Assert.AreEqual(i * rig.SamplePeriodMs, sample.TimeMs, 1e-9);
+                Assert.AreEqual(0.05, sample.YMm, 1e-9, string.Format(CultureInfo.InvariantCulture, "Sample {0}: the position the axes reached.", i));
+                Assert.IsFalse(sample.IsRapid, "The plan starts at the origin and has no RAPID move.");
+            }
+
+            Assert.IsFalse(rig.Controller.IsGathering);
+            Assert.AreEqual(0, rig.Controller.GatherBufferWords);
+            Assert.AreEqual(6329, rig.Controller.FreeWords);
+            Assert.AreEqual("$8000A5", rig.Controller.GatherSetting("I5001"));
+            Assert.AreEqual("$80008B", rig.Controller.GatherSetting("I5002"));
+            Assert.AreEqual("$800125", rig.Controller.GatherSetting("I5003"));
+            Assert.AreEqual("$80010B", rig.Controller.GatherSetting("I5004"));
+            Assert.AreEqual("10", rig.Controller.GatherSetting("I5049"));
+            Assert.AreEqual("$F", rig.Controller.GatherSetting("I5050"));
+            List<string> commands = rig.Service.SentCommands;
+            Assert.IsLessThan(commands.IndexOf("LIST GATHER 0,96"), commands.IndexOf("&1B10R"));
+            Assert.IsTrue(commands.Contains("LIST GATHER 0,96"), "The buffer is read a page at a time.");
+        }
+
+        [TestMethod]
+        public void Finish_TellsAPositionOnARapidMoveFromOneOnTheDrawing()
+        {
+            Rig rig = CreateRig();
+            rig.InstallAndStart();
+            rig.RunToTheEnd();
+
+            MachineTrajectoryRecord record = rig.Executor.LastRun;
+            Assert.IsNotNull(record, rig.Executor.StatusMessage);
+            Assert.IsTrue(record.Samples[0].IsRapid, "The first move takes the axes from the origin to the line.");
+            Assert.IsFalse(record.Samples[record.Samples.Count - 1].IsRapid, "The last sample rests at the end of the line.");
+            Assert.IsTrue(record.Samples.Any(s => s.IsRapid));
+            Assert.IsTrue(record.Samples.Any(s => !s.IsRapid));
+            MachineTrajectoryReport report = MachineTrajectoryComparison.Compare(rig.Plan, record);
+            Assert.AreEqual(0.0, report.Overall.MaxErrorMm, 1e-6, "The axes followed the plan exactly.");
+        }
+
+        [TestMethod]
+        public void Finish_WhenTheProgramIsHeldLongerThanTheBufferCovers_MarksTheRecordAsTruncated()
+        {
+            Rig rig = Rig.Create(new GeoPoint(0, 0), new GeoPoint(50, 0));
+            rig.InstallAndStart();
+            rig.AdvanceTo(1000);
+
+            // Gathering runs on while the program is held, so the buffer fills with resting positions.
+            rig.Executor.Pause();
+            rig.NowMs += 10000;
+            rig.Poll();
+            FakeStage.SetMoving(rig.Service, false);
+            rig.Executor.Stop();
+
+            MachineTrajectoryRecord record = rig.Executor.LastRun;
+            Assert.IsNotNull(record, rig.Executor.StatusMessage);
+            Assert.IsFalse(record.CompletedNormally);
+            Assert.IsTrue(record.IsTruncated);
+            Assert.AreEqual((6329 - 64 - 48) / 4 + 1, record.Samples.Count, "Gathering stops once fewer than 48 words remain.");
+            Assert.AreEqual(0, rig.Controller.GatherBufferWords);
+        }
+
+        [TestMethod]
+        public void Finish_WhenAPageOfTheBufferDoesNotComeBackWhole_ReportsItInRed_AndStillCleansUp()
+        {
+            Rig rig = CreateRig();
+            rig.Controller.GatherListingTransform = page => page.Substring(0, page.Length / 2);
+            rig.InstallAndStart();
+
+            rig.RunToTheEnd();
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State);
+            Assert.IsNull(rig.Executor.LastRun);
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "运行完成");
+            StringAssert.Contains(rig.Executor.StatusMessage, "实机轨迹没有读到");
+            StringAssert.Contains(rig.Executor.StatusMessage, "应答不完整");
+            Assert.AreEqual(0, rig.Controller.GatherBufferWords);
+            Assert.AreEqual("$8000A5", rig.Controller.GatherSetting("I5001"));
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect, "The selectors are written back before the buffer is read.");
+        }
+
+        [TestMethod]
+        public void Start_WhenTheGatherBufferCannotBeDefined_LeavesTheControllerAsItWasFound_AndDoesNotRun()
+        {
+            Rig rig = CreateRig();
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Service.RejectedCommands.Add("DEFINE GATHER " + (6329 - 64).ToString(CultureInfo.InvariantCulture));
+
+            string error = StartRefusedWithoutRunning(rig, "DEFINE GATHER");
+
+            Assert.IsFalse(rig.Controller.IsGathering);
+            Assert.AreEqual(0, rig.Controller.GatherBufferWords);
+            Assert.AreEqual("$8000A5", rig.Controller.GatherSetting("I5001"));
+            Assert.AreEqual("10", rig.Controller.GatherSetting("I5049"));
+            AssertSelectorRestored(rig);
+        }
+
+        [TestMethod]
+        public void Start_WhenTheProgramCannotBeStarted_EndsTheGatheringAndPutsItsSettingsBack()
+        {
+            Rig rig = CreateRig();
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Service.RejectedCommands.Add("&1B10R");
+
+            string error = rig.Executor.Start();
+
+            Assert.IsNotNull(error);
+            StringAssert.Contains(error, "启动程序失败");
+            Assert.IsFalse(error.Contains("未还原"), error);
+            Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
+            Assert.IsFalse(rig.Controller.IsGathering);
+            Assert.AreEqual(0, rig.Controller.GatherBufferWords);
+            Assert.AreEqual("$8000A5", rig.Controller.GatherSetting("I5001"));
+            Assert.AreEqual("10", rig.Controller.GatherSetting("I5049"));
+            AssertSelectorRestored(rig);
+        }
+
+        [TestMethod]
+        public void Finish_AfterADisconnect_HasNoRecord_AndSaysTheGatherSettingsWereNotPutBack()
+        {
+            Rig rig = CreateRig();
+            rig.InstallAndStart();
+
+            rig.Service.IsConnected = false;
+            rig.Executor.Poll();
+
+            Assert.IsNull(rig.Executor.LastRun);
+            StringAssert.Contains(rig.Executor.StatusMessage, "采集设置未还原");
+            Assert.IsTrue(rig.Controller.IsGathering, "Nothing more is sent once the link is gone.");
         }
 
         [TestMethod]

@@ -216,7 +216,7 @@ namespace UpperComputer.Tests.Ui
             }
         }
 
-        private static void RenderControlToBitmap(Control control)
+        internal static void RenderControlToBitmap(Control control)
         {
             int w = control.Width > 20 ? control.Width : 400;
             int h = control.Height > 20 ? control.Height : 220;

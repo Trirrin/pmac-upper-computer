@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
@@ -18,6 +19,9 @@ namespace UpperComputer.Tests.Ui
     {
         private static readonly Color ErrorRed = Color.FromArgb(175, 45, 45);
 
+        // The Clipper's servo interrupt of 0.443 ms (I10 = 3713991): I5049 of them pass between two gathered samples.
+        private const double ServoMs = 3713991.0 / 8388608.0;
+
         private sealed class Workbench : IDisposable
         {
             public readonly FakePmacService Pmac = new FakePmacService();
@@ -25,6 +29,7 @@ namespace UpperComputer.Tests.Ui
             public readonly PathPlanningForm Form;
             public FakePmacController Controller;
             public List<string> OverwritePrompts;
+            public long NowMs;
             private readonly TempDirectory _settings = new TempDirectory();
 
             public Workbench(Func<string, bool> confirmOverwrite)
@@ -41,7 +46,8 @@ namespace UpperComputer.Tests.Ui
                         OverwritePrompts.Add(message);
                         return confirmOverwrite(message);
                     },
-                    _settings.GetPath(MachineSettingsStore.FileName));
+                    _settings.GetPath(MachineSettingsStore.FileName),
+                    () => NowMs);
                 Form.ShowInTaskbar = false;
                 Form.Opacity = 0;
                 Form.Show();
@@ -59,6 +65,78 @@ namespace UpperComputer.Tests.Ui
             public string LastCommand
             {
                 get { return Pmac.SentCommands[Pmac.SentCommands.Count - 1]; }
+            }
+
+            public double TotalTimeMs
+            {
+                get
+                {
+                    IReadOnlyList<TrajectorySample> samples = Form.CurrentPlan.SimulatedTrajectory;
+                    return samples[samples.Count - 1].TimeMs;
+                }
+            }
+
+            /// <summary>The sampling period the controller was given for the run, in milliseconds.</summary>
+            public double SamplePeriodMs
+            {
+                get { return int.Parse(Controller.GatherSetting("I5049"), CultureInfo.InvariantCulture) * ServoMs; }
+            }
+
+            /// <summary>Plan time up to which the controller has been given gathered samples.</summary>
+            public double GatheredUntilMs { get; private set; }
+
+            /// <summary>Downloads the program and starts it from the plan's start point.</summary>
+            public void StartProgram()
+            {
+                Form.InstallButton.PerformClick();
+                Assert.IsTrue(Form.MachineRunButton.Enabled, Form.MachineStatusLabel.Text);
+                Form.MachineRunButton.PerformClick();
+                Assert.IsTrue(Form.IsMachineMotionActive, Form.MachineStatusLabel.Text);
+                GatheredUntilMs = 0;
+
+                // The controller takes its first sample where the axes are when gathering starts.
+                IReadOnlyList<TrajectorySample> samples = Form.CurrentPlan.SimulatedTrajectory;
+                Controller.AddGatheredSample(samples[0].XMm, samples[0].YMm, samples[0].XMm, samples[0].YMm);
+            }
+
+            /// <summary>
+            /// Puts the axes where the plan has them at planTimeMs and runs one machine-timer tick. Before
+            /// that the controller has gathered the plan's positions up to the clock's time, each offset
+            /// from the plan by what the axes are to have got wrong.
+            /// </summary>
+            public void AdvanceTo(double planTimeMs, double offsetXMm = 0.0, double offsetYMm = 0.0)
+            {
+                IReadOnlyList<TrajectorySample> samples = Form.CurrentPlan.SimulatedTrajectory;
+                TrajectorySample sample = samples[0];
+                for (int i = 1; i < samples.Count && samples[i].TimeMs <= planTimeMs; i++)
+                {
+                    sample = samples[i];
+                }
+                FakeStage.SetPosition(Pmac, sample.XMm, sample.YMm);
+                FakeStage.SetMoving(Pmac, planTimeMs < TotalTimeMs);
+                NowMs = (long)Math.Round(planTimeMs);
+                double periodMs = SamplePeriodMs;
+                while (GatheredUntilMs + periodMs <= NowMs)
+                {
+                    GatheredUntilMs += periodMs;
+                    TrajectorySample gathered = samples[0];
+                    for (int i = 1; i < samples.Count && samples[i].TimeMs <= GatheredUntilMs; i++)
+                    {
+                        gathered = samples[i];
+                    }
+                    Controller.AddGatheredSample(gathered.XMm + offsetXMm, gathered.YMm + offsetYMm, gathered.XMm, gathered.YMm);
+                }
+                Form.PollMachine();
+            }
+
+            /// <summary>Runs the plan to its end on the model's schedule.</summary>
+            public void RunToTheEnd(double offsetXMm = 0.0, double offsetYMm = 0.0)
+            {
+                for (double t = 100; t < TotalTimeMs; t += 100)
+                {
+                    AdvanceTo(t, offsetXMm, offsetYMm);
+                }
+                AdvanceTo(TotalTimeMs + 200, offsetXMm, offsetYMm);
             }
 
             public void Dispose()
@@ -126,8 +204,163 @@ namespace UpperComputer.Tests.Ui
                 bench.Pmac.SentCommands.Clear();
                 bench.Form.InstallButton.PerformClick();
                 Assert.HasCount(2, bench.OverwritePrompts);
-                Assert.IsTrue(bench.Pmac.SentCommands.All(command => command.StartsWith("LIST PROG 10,", StringComparison.Ordinal)));
+                List<string> commands = bench.Pmac.SentCommands;
+                Assert.AreEqual("ENDGATHER", commands[0], "A gather buffer would hold memory the program needs.");
+                Assert.AreEqual("DELETE GATHER", commands[1]);
+                Assert.IsTrue(commands.Skip(2).All(command => command.StartsWith("LIST PROG 10,", StringComparison.Ordinal)));
                 StringAssert.Contains(bench.Form.MachineStatusLabel.Text, "未重新下载");
+            }
+        }
+
+        [TestMethod]
+        public void MeasuredTab_HasNothingToShowUntilARunHasEnded()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                Assert.AreEqual(4, bench.Form.Tabs.TabPages.Count);
+                Assert.AreEqual("实机对比", bench.Form.Tabs.TabPages[3].Text);
+                Assert.IsNull(bench.Form.MachineReport);
+                Assert.AreEqual(0, bench.Form.MachineComparisonGrid.Rows.Count);
+                Assert.IsFalse(bench.Form.ExportMachineCsvButton.Enabled);
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "尚无实机轨迹");
+                Assert.AreEqual(string.Empty, bench.Form.SamplingLabel.Text);
+                Assert.AreEqual(string.Empty, bench.Form.WorstDeviationLabel.Text);
+                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+
+                bench.Connect();
+                bench.StartProgram();
+
+                Assert.IsNull(bench.Form.MachineReport, "The record is sealed when the run ends.");
+                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsTrue(bench.Controller.IsGathering);
+
+                FakeStage.SetMoving(bench.Pmac, false);
+                bench.Form.MachineStopButton.PerformClick();
+
+                Assert.IsNotNull(bench.Form.MachineReport, bench.Form.MachineStatusLabel.Text);
+                Assert.IsFalse(bench.Form.MachineReport.Record.CompletedNormally);
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "提前结束");
+                Assert.IsFalse(bench.Controller.IsGathering);
+                Assert.AreEqual(0, bench.Controller.GatherBufferWords);
+                Assert.AreEqual("$8000A5", bench.Controller.GatherSetting("I5001"));
+            }
+        }
+
+        [TestMethod]
+        public void Run_RecordsWhatTheControllerGathered_AndSetsItAgainstThePlan()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Shapes.Clear();
+                bench.Shapes.Add(new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(60, 0) });
+                bench.Form.Replan();
+                bench.Connect();
+
+                // The axes ran 0.04 mm beside the line.
+                bench.StartProgram();
+                bench.RunToTheEnd(0, 0.04);
+
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                Assert.IsTrue(report.Record.CompletedNormally);
+                Assert.AreNotEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
+                Assert.AreEqual(0.04, report.Overall.MaxErrorMm, 1e-6);
+                Assert.AreEqual(0.04, report.Overall.MeanErrorMm, 1e-6);
+                Assert.AreEqual(0.04, report.Overall.P95ErrorMm, 1e-6);
+                Assert.AreEqual(0.04, report.FollowingError.MaxErrorMm, 1e-9, "The axes ran beside the command by the offset.");
+                Assert.IsGreaterThan(100, report.Overall.CuttingSampleCount);
+                Assert.AreEqual(0, report.OnArcs.CuttingSampleCount);
+                Assert.IsFalse(bench.Controller.IsGathering);
+                Assert.AreEqual("$8000A5", bench.Controller.GatherSetting("I5001"));
+
+                DataGridView grid = bench.Form.MachineComparisonGrid;
+                Assert.HasCount(4, grid.Rows);
+                Assert.AreEqual("加工全程", grid.Rows[0].Cells[0].Value);
+                Assert.AreEqual(report.Overall.CuttingSampleCount, grid.Rows[0].Cells[1].Value);
+                Assert.AreEqual("0.04", grid.Rows[0].Cells[2].Value);
+                Assert.AreEqual("直线段", grid.Rows[1].Cells[0].Value);
+                Assert.AreEqual("圆弧段", grid.Rows[2].Cells[0].Value);
+                StringAssert.Contains((string)grid.Rows[3].Cells[0].Value, "跟随误差");
+
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "运行完成");
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "PROG 10");
+                StringAssert.Contains(bench.Form.SamplingLabel.Text, string.Format(CultureInfo.InvariantCulture, "采样 {0} 点，周期 {1:0.###} ms", report.Record.Samples.Count, report.Record.SamplePeriodMs));
+                StringAssert.Contains(bench.Form.SamplingLabel.Text, "空移");
+                StringAssert.Contains(bench.Form.WorstDeviationLabel.Text, "最大偏差 0.04 mm");
+                StringAssert.Contains(bench.Form.WorstDeviationLabel.Text, "直线");
+                Assert.IsTrue(bench.Form.ExportMachineCsvButton.Enabled);
+
+                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(report.Deviations, bench.Form.MachineComparisonChart.MeasuredDeviations);
+                Assert.AreSame(report.Record.Plan, bench.Form.MachineComparisonChart.Plan);
+                PathPlanningFormTests.RenderControlToBitmap(bench.Form.Viewport);
+                PathPlanningFormTests.RenderControlToBitmap(bench.Form.MachineComparisonChart);
+            }
+        }
+
+        [TestMethod]
+        public void Replanning_KeepsTheRecordOfTheLastRun_ButTakesItsPathOffThePlanOnScreen()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                bench.StartProgram();
+                bench.RunToTheEnd();
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                MotionPlan ran = report.Record.Plan;
+
+                bench.Form.FeedInput.Value = bench.Form.FeedInput.Value + 1;
+
+                Assert.AreSame(report, bench.Form.MachineReport);
+                Assert.AreNotSame(ran, bench.Form.CurrentPlan);
+                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(ran, bench.Form.MachineComparisonChart.Plan, "The chart keeps showing the plan that was run.");
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "当前规划已变更");
+                Assert.IsTrue(bench.Form.ExportMachineCsvButton.Enabled);
+            }
+        }
+
+        [TestMethod]
+        public void MeasuredPath_IsDrawnInTheViewportOnlyWhileTheCheckBoxIsSet()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                bench.StartProgram();
+                bench.RunToTheEnd();
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+
+                bench.Form.MeasuredOverlayCheckBox.Checked = false;
+                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+
+                bench.Form.MeasuredOverlayCheckBox.Checked = true;
+                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+            }
+        }
+
+        [TestMethod]
+        public void StoppingTheProgram_KeepsWhatWasGatheredUpToTheStop()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                bench.StartProgram();
+                bench.AdvanceTo(bench.TotalTimeMs / 2);
+                FakeStage.SetMoving(bench.Pmac, false);
+                bench.Form.MachineStopButton.PerformClick();
+
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                Assert.IsFalse(report.Record.CompletedNormally);
+                Assert.IsGreaterThan(0, report.Record.Samples.Count);
+                Assert.IsLessThan(bench.TotalTimeMs, report.Record.DurationMs + bench.SamplePeriodMs * 2);
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "提前结束");
+                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsFalse(bench.Controller.IsGathering);
+                Assert.AreEqual(0, bench.Controller.GatherBufferWords);
             }
         }
 
@@ -223,7 +456,9 @@ namespace UpperComputer.Tests.Ui
                 List<string> commands = bench.Pmac.SentCommands;
                 int abort = commands.IndexOf("&1A");
                 Assert.AreEqual("&1\\", commands[abort - 1]);
-                CollectionAssert.AreEqual(new[] { "I190=0", "I290=0" }, commands.Skip(abort + 1).ToList());
+                // The selectors go back first; what the controller gathered is read after them.
+                CollectionAssert.AreEqual(new[] { "I190=0", "I290=0" }, commands.Skip(abort + 1).Take(2).ToList());
+                Assert.AreEqual("ENDGATHER", commands[abort + 3]);
                 Assert.AreEqual("0 0", bench.Pmac.VariableResponses["I190 I290"]);
                 Assert.IsFalse(bench.Form.IsMachineMotionActive);
                 Assert.AreEqual("运行", bench.Form.MachineRunButton.Text);

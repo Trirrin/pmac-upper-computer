@@ -60,6 +60,47 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
+        public void TrajectoryCsvExporter_BuildsOneRowPerGatheredPosition()
+        {
+            List<GeoShape> shapes = new List<GeoShape>
+            {
+                new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(50, 0) }
+            };
+            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
+            MotionPlan plan = pipeline.Plan(shapes, StageBounds.DefaultSoftLimits, new PathPlanningOptions
+            {
+                Mapping = new WorkspaceMappingOptions
+                {
+                    Mode = WorkspaceMappingMode.AnchorToMachineOrigin,
+                    InvertY = false
+                }
+            });
+            MachineTrajectoryRecord record = new MachineTrajectoryRecord(
+                plan,
+                10,
+                new DateTime(2026, 12, 16, 20, 1, 2),
+                true,
+                new[]
+                {
+                    new MachineTrajectorySample(0, 0, 0, 0, 0, true),
+                    new MachineTrajectorySample(2.2, 5, 0, 5, 0.02, false),
+                    new MachineTrajectorySample(4.4, 5.5, 0, 5.5, 0.02, false)
+                },
+                2.2,
+                false);
+            MachineTrajectoryReport report = MachineTrajectoryComparison.Compare(plan, record);
+
+            string[] lines = TrajectoryCsvExporter.BuildMachineTrajectoryCsv(report)
+                .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+            Assert.StartsWith("time_ms,x_mm,y_mm,cmd_x_mm,cmd_y_mm,follow_err_mm,is_rapid,speed_mm_s,deviation_mm,ref_x_mm,ref_y_mm,on_arc,counted", lines[0]);
+            Assert.HasCount(4, lines);
+            Assert.AreEqual("0,0,0,0,0,,1,,,,,", lines[1].TrimEnd('\r'), "A RAPID position has no deviation columns.");
+            Assert.AreEqual("2.2,5,0,5,0.02,0.02,0,,0,5,0,0,1", lines[2].TrimEnd('\r'));
+            Assert.AreEqual("4.4,5.5,0,5.5,0.02,0.02,0,227.27,0,5.5,0,0,1", lines[3].TrimEnd('\r'));
+        }
+
+        [TestMethod]
         public void SimulatedMotionExecutor_PlaysPausesSeeksAndCompletesDeterministically()
         {
             List<GeoShape> shapes = new List<GeoShape>

@@ -160,13 +160,6 @@ namespace UpperComputer.Services.PathPlanning
             sb.AppendFormat(CultureInfo.InvariantCulture, "OPEN PROG {0} CLEAR", emitOpt.ProgramNumber);
             sb.AppendLine();
 
-            if (emitOpt.EmitGatherCommands)
-            {
-                sb.AppendLine("CMD \"DEL GAT\"");
-                sb.AppendLine("CMD \"DEF GAT\"");
-                sb.AppendLine("CMD \"GAT\"");
-            }
-
             sb.AppendLine("ABS");
             sb.AppendLine("INC(R)");
             sb.AppendLine("FRAX(X,Y)");
@@ -381,11 +374,6 @@ namespace UpperComputer.Services.PathPlanning
                 sb.AppendLine("RAPID");
                 sb.AppendLine("X 0 Y 0");
                 sb.AppendLine("DWELL 0");
-            }
-
-            if (emitOpt.EmitGatherCommands)
-            {
-                sb.AppendLine("CMD \"END GAT\"");
             }
 
             sb.AppendLine("CLOSE");

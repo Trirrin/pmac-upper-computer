@@ -318,8 +318,13 @@ namespace UpperComputer.Services
             return tokens.Length == 1 && TryParseFiniteDouble(tokens[0], out value);
         }
 
-        private static string[] Tokenize(string response)
+        internal static string[] Tokenize(string response)
         {
+            if (string.IsNullOrEmpty(response))
+            {
+                return new string[0];
+            }
+
             StringBuilder cleaned = new StringBuilder(response.Length);
             for (int i = 0; i < response.Length; i++)
             {
@@ -329,7 +334,7 @@ namespace UpperComputer.Services
             return cleaned.ToString().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
-        private static bool TryParseFiniteDouble(string token, out double value)
+        internal static bool TryParseFiniteDouble(string token, out double value)
         {
             return double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
                 && !double.IsNaN(value)

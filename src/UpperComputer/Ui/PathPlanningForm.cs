@@ -34,6 +34,7 @@ namespace UpperComputer.Ui
         private readonly ToolTip _machineToolTip;
         private readonly ToolTip _slotToolTip;
         private readonly ToolTip _settingsToolTip;
+        private readonly ToolTip _measuredToolTip;
         private readonly Func<string, bool> _confirmOverwrite;
         private readonly string _machineSettingsPath;
 
@@ -65,7 +66,6 @@ namespace UpperComputer.Ui
         private Label _lblStrategyParam;
         private NumericUpDown _numStrategyParam;
         private CheckBox _chkPreComp;
-        private CheckBox _chkGather;
         private Label _lblProgNumber;
         private ComboBox _cmbProgNumber;
         private int _planTailTop;
@@ -100,6 +100,16 @@ namespace UpperComputer.Ui
 
         private CheckBox _chkOverlaySelected;
         private DataGridView _gridCompare;
+
+        // Measured-run tab: what the controller gathered in the last run, against the planned path
+        private CheckBox _chkOverlayMeasured;
+        private Button _btnExportMachineCsv;
+        private Label _lblRunInfo;
+        private Label _lblSampling;
+        private Label _lblWorstDeviation;
+        private ProfileChartControl _measuredChart;
+        private DataGridView _gridMeasured;
+        private MachineTrajectoryReport _machineReport;
 
         private Button _btnCopyCode;
         private Label _lblCodeStatus;
@@ -147,6 +157,8 @@ namespace UpperComputer.Ui
         /// <summary>
         /// The drawing settings start from their defaults every time; the machine settings are kept in
         /// <paramref name="machineSettingsPath"/>, or in <see cref="MachineSettingsStore.DefaultFilePath"/>.
+        /// <paramref name="clockMs"/> is the clock the machine executor measures a run with; tests supply
+        /// one they control.
         /// </summary>
         public PathPlanningForm(
             Func<IReadOnlyList<GeoShape>> shapesProvider,
@@ -154,7 +166,8 @@ namespace UpperComputer.Ui
             CanvasPanel canvas = null,
             PathPlanningPipeline pipeline = null,
             Func<string, bool> confirmOverwrite = null,
-            string machineSettingsPath = null)
+            string machineSettingsPath = null,
+            Func<long> clockMs = null)
         {
             if (shapesProvider == null) throw new ArgumentNullException("shapesProvider");
 
@@ -176,11 +189,12 @@ namespace UpperComputer.Ui
             _playbackTimer = new Timer { Interval = 33 };
             _playbackTimer.Tick += PlaybackTimer_Tick;
             _machineTimer = new Timer { Interval = PmacMotionExecutor.PollIntervalMs };
-            _machineTimer.Tick += delegate { _machine.Poll(); };
+            _machineTimer.Tick += delegate { PollMachine(); };
             _machineToolTip = new ToolTip();
             _slotToolTip = new ToolTip();
             _settingsToolTip = new ToolTip();
-            _machine = new PmacMotionExecutor(service);
+            _measuredToolTip = new ToolTip();
+            _machine = new PmacMotionExecutor(service, clockMs);
             _machine.ProgressChanged += Executor_ProgressChanged;
             _machine.Completed += Machine_Completed;
 
@@ -262,6 +276,14 @@ namespace UpperComputer.Ui
         internal Label MachineSettingsNote { get { return _lblMachineSettings; } }
         internal ComboBox ProgramSlotCombo { get { return _cmbProgNumber; } }
         internal int ProgramNumber { get { return _programNumber; } }
+        internal MachineTrajectoryReport MachineReport { get { return _machineReport; } }
+        internal DataGridView MachineComparisonGrid { get { return _gridMeasured; } }
+        internal ProfileChartControl MachineComparisonChart { get { return _measuredChart; } }
+        internal CheckBox MeasuredOverlayCheckBox { get { return _chkOverlayMeasured; } }
+        internal Button ExportMachineCsvButton { get { return _btnExportMachineCsv; } }
+        internal Label RunInfoLabel { get { return _lblRunInfo; } }
+        internal Label SamplingLabel { get { return _lblSampling; } }
+        internal Label WorstDeviationLabel { get { return _lblWorstDeviation; } }
 
         public void OnConnectionChanged()
         {
@@ -301,6 +323,7 @@ namespace UpperComputer.Ui
             UpdateCodePreview();
             UpdateStatusBar();
             UpdatePlayButtonText();
+            UpdateMeasuredComparison();
         }
 
         public void RunStrategyComparison()
@@ -367,14 +390,17 @@ namespace UpperComputer.Ui
             TabPage tabSim = new TabPage("工作台仿真");
             TabPage tabCompare = new TabPage("策略对比");
             TabPage tabCode = new TabPage("PMAC 代码");
+            TabPage tabMeasured = new TabPage("实机对比");
 
             BuildSimulationTab(tabSim);
             BuildComparisonTab(tabCompare);
             BuildCodeTab(tabCode);
+            BuildMeasuredTab(tabMeasured);
 
             _tabs.TabPages.Add(tabSim);
             _tabs.TabPages.Add(tabCompare);
             _tabs.TabPages.Add(tabCode);
+            _tabs.TabPages.Add(tabMeasured);
             rightPanel.Controls.Add(_tabs);
 
             Controls.Add(rightPanel);
@@ -510,15 +536,6 @@ namespace UpperComputer.Ui
             _chkPreComp.CheckedChanged += delegate { if (_suppressReplanDepth == 0) Replan(); };
             _grpPlan.Controls.Add(_chkPreComp);
 
-            _chkGather = new CheckBox
-            {
-                Text = "含 GATHER 采集指令",
-                Location = new Point(124, py),
-                AutoSize = true
-            };
-            _chkGather.CheckedChanged += delegate { if (_suppressReplanDepth == 0) UpdateCodePreview(); };
-            _grpPlan.Controls.Add(_chkGather);
-
             _lblProgNumber = MakeLabel("程序号 PROG:", 10, py + 31);
             _grpPlan.Controls.Add(_lblProgNumber);
             _cmbProgNumber = new ComboBox
@@ -634,7 +651,6 @@ namespace UpperComputer.Ui
         {
             int tailTop = _planTailTop - (strategyParamShown ? 0 : RowHeight);
             _chkPreComp.Top = tailTop;
-            _chkGather.Top = tailTop;
             _lblProgNumber.Top = tailTop + 31;
             _cmbProgNumber.Top = tailTop + 28;
             _grpPlan.Height = tailTop + 58;
@@ -895,20 +911,7 @@ namespace UpperComputer.Ui
             _chkOverlaySelected.CheckedChanged += delegate { UpdateComparisonOverlay(); };
             topBar.Controls.Add(_chkOverlaySelected);
 
-            _gridCompare = new DataGridView
-            {
-                Dock = DockStyle.Fill,
-                ReadOnly = true,
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false,
-                MultiSelect = false,
-                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-                RowHeadersVisible = false,
-                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
-                BackgroundColor = Color.White,
-                BorderStyle = BorderStyle.FixedSingle
-            };
+            _gridCompare = NewReadonlyGrid();
 
             _gridCompare.Columns.Add("Strategy", "插补策略");
             _gridCompare.Columns.Add("Blocks", "段数");
@@ -943,6 +946,115 @@ namespace UpperComputer.Ui
 
             tab.Controls.Add(_gridCompare);
             tab.Controls.Add(topBar);
+        }
+
+        private static DataGridView NewReadonlyGrid()
+        {
+            return new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                AllowUserToResizeRows = false,
+                MultiSelect = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                RowHeadersVisible = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                BackgroundColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+        }
+
+        private void BuildMeasuredTab(TabPage tab)
+        {
+            tab.BackColor = SystemColors.Control;
+            tab.Padding = new Padding(6);
+
+            Panel topBar = new Panel { Dock = DockStyle.Top, Height = 32 };
+            _chkOverlayMeasured = new CheckBox
+            {
+                Text = "在工作台仿真视图叠加实机轨迹",
+                Location = new Point(2, 6),
+                AutoSize = true,
+                Checked = true
+            };
+            _chkOverlayMeasured.CheckedChanged += delegate { UpdateMeasuredOverlay(); };
+            topBar.Controls.Add(_chkOverlayMeasured);
+
+            _btnExportMachineCsv = new Button
+            {
+                Text = "导出实机 CSV…",
+                Size = new Size(112, 26),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Enabled = false
+            };
+            _btnExportMachineCsv.Click += BtnExportMachineCsv_Click;
+            topBar.Controls.Add(_btnExportMachineCsv);
+            topBar.Resize += delegate
+            {
+                _btnExportMachineCsv.Location = new Point(topBar.ClientSize.Width - _btnExportMachineCsv.Width - 2, 3);
+            };
+
+            Panel infoBar = new Panel { Dock = DockStyle.Top, Height = 60 };
+            _lblRunInfo = MakeInfoLabel(3);
+            _lblSampling = MakeInfoLabel(23);
+            _lblWorstDeviation = MakeInfoLabel(43);
+            infoBar.Controls.Add(_lblRunInfo);
+            infoBar.Controls.Add(_lblSampling);
+            infoBar.Controls.Add(_lblWorstDeviation);
+            infoBar.Resize += delegate
+            {
+                _lblRunInfo.Width = Math.Max(120, infoBar.ClientSize.Width - 6);
+                _lblSampling.Width = _lblRunInfo.Width;
+                _lblWorstDeviation.Width = _lblRunInfo.Width;
+            };
+
+            Panel chartPanel = new Panel { Dock = DockStyle.Bottom, Height = 270 };
+            _measuredChart = new ProfileChartControl
+            {
+                Dock = DockStyle.Fill,
+                Mode = ProfileChartMode.MeasuredError,
+                ShowCursor = false
+            };
+            chartPanel.Controls.Add(_measuredChart);
+
+            _gridMeasured = NewReadonlyGrid();
+
+            // A summary, not a list to choose from: the row under the cursor does not stand out.
+            _gridMeasured.DefaultCellStyle.SelectionBackColor = SystemColors.Window;
+            _gridMeasured.DefaultCellStyle.SelectionForeColor = SystemColors.ControlText;
+            _gridMeasured.Columns.Add("Scope", "统计范围");
+            _gridMeasured.Columns.Add("Samples", "采样点");
+            _gridMeasured.Columns.Add("MaxErr", "最大(mm)");
+            _gridMeasured.Columns.Add("MeanErr", "平均(mm)");
+            _gridMeasured.Columns.Add("RmsErr", "RMS(mm)");
+            _gridMeasured.Columns.Add("P95Err", "P95(mm)");
+
+            float[] fillWeights = { 260f, 90f, 150f, 150f, 130f, 130f };
+            for (int i = 0; i < fillWeights.Length; i++)
+            {
+                _gridMeasured.Columns[i].FillWeight = fillWeights[i];
+                _gridMeasured.Columns[i].SortMode = DataGridViewColumnSortMode.NotSortable;
+            }
+
+            tab.Controls.Add(_gridMeasured);
+            tab.Controls.Add(infoBar);
+            tab.Controls.Add(chartPanel);
+            tab.Controls.Add(topBar);
+        }
+
+        private Label MakeInfoLabel(int top)
+        {
+            Label label = new Label
+            {
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(3, top),
+                Size = new Size(700, 18)
+            };
+            label.TextChanged += delegate { _measuredToolTip.SetToolTip(label, label.Text); };
+            return label;
         }
 
         private void BuildCodeTab(TabPage tab)
@@ -1228,8 +1340,7 @@ namespace UpperComputer.Ui
                 {
                     ProgramNumber = _programNumber,
                     CoordinateSystem = 1,
-                    EmitSetupHeader = true,
-                    EmitGatherCommands = _chkGather.Checked
+                    EmitSetupHeader = true
                 }
             };
             ReadMachineSettings().ApplyTo(opt);
@@ -1340,7 +1451,12 @@ namespace UpperComputer.Ui
                 _executor.Stop();
                 _executor.SeekToTimeMs(0.0);
                 UpdatePlayButtonText();
-                _machine.Start();
+                if (_machine.Start() == null)
+                {
+                    // The last record is of a run that is over; this one is written while the program runs.
+                    _machineReport = null;
+                    UpdateMeasuredComparison();
+                }
             }
 
             SyncMachineTimer();
@@ -1552,9 +1668,21 @@ namespace UpperComputer.Ui
             SyncTimelineControls(progress.CurrentTimeMs, progress.TotalTimeMs, progress.CurrentSample);
         }
 
+        /// <summary>What the machine timer does while the program runs; tests call it themselves.</summary>
+        internal void PollMachine()
+        {
+            _machine.Poll();
+        }
+
         private void Machine_Completed(MotionExecutionCompleted completed)
         {
             SyncMachineTimer();
+
+            // The executor seals the record of the run before it raises Completed.
+            MachineTrajectoryRecord record = _machine.LastRun;
+            _machineReport = record != null ? MachineTrajectoryComparison.Compare(record.Plan, record) : null;
+            UpdateMeasuredComparison();
+
             if (_planStale)
             {
                 // The canvas changed while the controller ran; show what is on it now before anything can run again.
@@ -1570,6 +1698,135 @@ namespace UpperComputer.Ui
         {
             StopPlaybackTimer();
             UpdatePlayButtonText();
+        }
+
+        private void UpdateMeasuredComparison()
+        {
+            MachineTrajectoryReport report = _machineReport;
+            _btnExportMachineCsv.Enabled = report != null;
+            _measuredChart.Plan = report != null ? report.Record.Plan : _currentPlan;
+            _measuredChart.MeasuredDeviations = report != null ? report.Deviations : null;
+            ShowMeasuredRun();
+            PopulateMeasuredGrid();
+            UpdateMeasuredOverlay();
+        }
+
+        private void ShowMeasuredRun()
+        {
+            MachineTrajectoryReport report = _machineReport;
+            if (report == null)
+            {
+                _lblRunInfo.Text = "尚无实机轨迹：从「运行」启动起，控制器用 GATHER 采集两轴的实际位置与指令位置，程序结束后在这里与规划路径对比";
+                _lblSampling.Text = string.Empty;
+                _lblWorstDeviation.Text = string.Empty;
+                return;
+            }
+
+            MachineTrajectoryRecord record = report.Record;
+            StringBuilder run = new StringBuilder();
+            run.AppendFormat(
+                CultureInfo.InvariantCulture,
+                "{0:yyyy-MM-dd HH:mm:ss}  {1}（PROG {2}）{3}",
+                record.StartedAt,
+                record.Plan.StrategyDisplayName,
+                record.ProgramNumber,
+                record.CompletedNormally ? "运行完成" : "提前结束");
+            if (!ReferenceEquals(record.Plan, _currentPlan))
+            {
+                run.Append("  当前规划已变更，视图里不再叠加这次轨迹");
+            }
+            _lblRunInfo.Text = run.ToString();
+
+            StringBuilder sampling = new StringBuilder();
+            sampling.AppendFormat(
+                CultureInfo.InvariantCulture,
+                "采样 {0} 点，周期 {1:0.###} ms，其中空移 {2} 点  用时 {3:0.00} s",
+                record.Samples.Count,
+                record.SamplePeriodMs,
+                report.RapidSampleCount,
+                record.DurationMs / 1000.0);
+            if (record.IsTruncated)
+            {
+                sampling.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "  缓冲区在 {0:0.00} s 写满，之后的轨迹没有记录",
+                    record.DurationMs / 1000.0);
+            }
+            _lblSampling.Text = sampling.ToString();
+
+            MachineDeviation worst = report.Worst;
+            if (worst == null)
+            {
+                _lblWorstDeviation.Text = "记录点都不在图纸上，没有可计算的偏差";
+                return;
+            }
+            _lblWorstDeviation.Text = string.Format(
+                CultureInfo.InvariantCulture,
+                "最大偏差 {0:0.####} mm，出现在 t = {1:0.00} s 的{2}上{3}；跟随误差最大 {4:0.####} mm",
+                worst.ErrorMm,
+                worst.Sample.TimeMs / 1000.0,
+                worst.OnArc ? "圆弧" : "直线",
+                worst.SpeedMmPerSec.HasValue
+                    ? string.Format(CultureInfo.InvariantCulture, "，当时速度约 {0:0.0} mm/s", worst.SpeedMmPerSec.Value)
+                    : string.Empty,
+                report.FollowingError.MaxErrorMm);
+        }
+
+        private void PopulateMeasuredGrid()
+        {
+            _gridMeasured.Rows.Clear();
+            if (_machineReport == null)
+            {
+                return;
+            }
+            AddMeasuredRow("加工全程", _machineReport.Overall);
+            AddMeasuredRow("直线段", _machineReport.OnLines);
+            AddMeasuredRow("圆弧段", _machineReport.OnArcs);
+            AddMeasuredRow("跟随误差（实际位置对指令位置）", _machineReport.FollowingError);
+        }
+
+        private void AddMeasuredRow(string scope, TrajectoryComparisonReport summary)
+        {
+            _gridMeasured.Rows.Add(
+                scope,
+                summary.CuttingSampleCount,
+                summary.MaxErrorMm.ToString("0.#####", CultureInfo.InvariantCulture),
+                summary.MeanErrorMm.ToString("0.#####", CultureInfo.InvariantCulture),
+                summary.RmsErrorMm.ToString("0.#####", CultureInfo.InvariantCulture),
+                summary.P95ErrorMm.ToString("0.#####", CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>The measured path belongs to the plan it ran; over another plan it would be misplaced.</summary>
+        private void UpdateMeasuredOverlay()
+        {
+            MachineTrajectoryRecord record = _machineReport != null ? _machineReport.Record : null;
+            bool shown = _chkOverlayMeasured.Checked && record != null && ReferenceEquals(record.Plan, _currentPlan);
+            _viewport.MeasuredTrajectory = shown ? record.Samples : null;
+        }
+
+        private void BtnExportMachineCsv_Click(object sender, EventArgs e)
+        {
+            if (_machineReport == null)
+            {
+                return;
+            }
+
+            MachineTrajectoryRecord record = _machineReport.Record;
+            using (SaveFileDialog dlg = new SaveFileDialog())
+            {
+                dlg.Title = "导出实机轨迹与偏差 CSV";
+                dlg.Filter = "CSV 数据表|*.csv";
+                dlg.FileName = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "machine_{0}_{1:yyyyMMdd_HHmmss}.csv",
+                    record.Plan.StrategyId,
+                    record.StartedAt);
+                if (dlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                TrajectoryCsvExporter.SaveMachineTrajectoryCsv(dlg.FileName, _machineReport);
+            }
         }
 
         private void SyncTimelineControls(double currentMs, double totalMs, TrajectorySample sample)
@@ -1709,6 +1966,7 @@ namespace UpperComputer.Ui
                 _machineToolTip.Dispose();
                 _slotToolTip.Dispose();
                 _settingsToolTip.Dispose();
+                _measuredToolTip.Dispose();
             }
             base.Dispose(disposing);
         }

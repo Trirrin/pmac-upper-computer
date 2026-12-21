@@ -100,6 +100,7 @@
     <Compile Include="Models\PathPlanning\PathPlanningOptions.cs" />
     <Compile Include="Models\PathPlanning\MachineSettings.cs" />
     <Compile Include="Models\PathPlanning\MotionPlan.cs" />
+    <Compile Include="Models\PathPlanning\MachineTrajectory.cs" />
     <Compile Include="Services\IPmacService.cs" />
     <Compile Include="Services\PmacPcommService.cs" />
     <Compile Include="Services\PmacStageTelemetry.cs" />
@@ -143,6 +144,8 @@
     <Compile Include="Services\PathPlanning\IMotionExecutor.cs" />
     <Compile Include="Services\PathPlanning\IStreamingPathPlanner.cs" />
     <Compile Include="Services\PathPlanning\PathPlanningPipeline.cs" />
+    <Compile Include="Services\PathPlanning\MachineTrajectoryComparison.cs" />
+    <Compile Include="Services\PathPlanning\PmacGatherRun.cs" />
     <Compile Include="Ui\CanvasPanel.cs" />
     <Compile Include="Ui\StageMapControl.cs">
       <SubType>Component</SubType>

@@ -31,6 +31,20 @@ namespace UpperComputer.Tests.Helpers
         private static readonly Regex RapidSpeedSelectWrite = new Regex(@"^I([12])90=([-+0-9.]+)$", RegexOptions.IgnoreCase);
         private const string RapidSpeedSelectQuery = "I190 I290";
 
+        // Data gathering as the Clipper behaved on 2026-12-16: 6329 free words of buffer memory below
+        // $1077C; DEFINE GATHER n takes n of them from the top; gathering stops once fewer than 48 words
+        // remain, whatever a sample takes; LIST GATHER reports 12 hexadecimal digits to a word, 16 words to
+        // a line, and refuses a start past the gathered data. ENDGATHER and DELETE GATHER are accepted when
+        // there is nothing to end or to delete. The controller holds the gather settings of an earlier user.
+        private const int TopOfFreeMemory = 0x1077C;
+        private const int GatherReserveWords = 48;
+        private const double PositionUnitsPerCount = 3072.0;
+        private static readonly Regex GatherSettingsQuery = new Regex(@"^I50\d\d( I50\d\d)*$", RegexOptions.IgnoreCase);
+        private static readonly Regex GatherSettingWrite = new Regex(@"^(I50\d\d)=(.+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex GatherPointerRead = new Regex(@"^RH([XY]):\$0*3120,1$", RegexOptions.IgnoreCase);
+        private static readonly Regex DefineGather = new Regex(@"^DEFINE GATHER (\d+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex ListGather = new Regex(@"^LIST GATHER (\d+),(\d+)$", RegexOptions.IgnoreCase);
+
         private static readonly Dictionary<string, string> ShortForms =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -44,7 +58,21 @@ namespace UpperComputer.Tests.Helpers
             };
 
         private readonly Dictionary<int, List<string>> _programs = new Dictionary<int, List<string>>();
+        private readonly Dictionary<string, string> _gatherSettings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "I5000", "0" },
+            { "I5001", "$8000A5" },
+            { "I5002", "$80008B" },
+            { "I5003", "$800125" },
+            { "I5004", "$80010B" },
+            { "I5049", "10" },
+            { "I5050", "$F" }
+        };
+        private readonly List<string> _gathered = new List<string>();
         private readonly FakePmacService _service;
+        private int _freeWords = 6329;
+        private int _bufferWords;
+        private bool _gathering;
         private List<string> _entry;
         private int _entryNumber;
         private int _entryStatements;
@@ -73,6 +101,167 @@ namespace UpperComputer.Tests.Helpers
 
         /// <summary>Lets the controller acknowledge a write of I190/I290 without applying it: a value that does not take.</summary>
         public bool IgnoresRapidSpeedSelectWrites { get; set; }
+
+        /// <summary>Applied to every page of a gather listing, to reproduce a reply that does not come back whole.</summary>
+        public Func<string, string> GatherListingTransform { get; set; }
+
+        /// <summary>Words of buffer memory free while no gather buffer is defined; 6329 as on the Clipper.</summary>
+        public int FreeWords
+        {
+            get { return _freeWords + _bufferWords; }
+            set
+            {
+                _freeWords = value;
+            }
+        }
+
+        /// <summary>What SIZE answers: the words free beside the gather buffer.</summary>
+        public int Size
+        {
+            get { return _freeWords; }
+        }
+
+        public bool IsGathering
+        {
+            get { return _gathering; }
+        }
+
+        public int GatherBufferWords
+        {
+            get { return _bufferWords; }
+        }
+
+        public string GatherSetting(string name)
+        {
+            return _gatherSettings.TryGetValue(name, out string value) ? value : "$0";
+        }
+
+        /// <summary>
+        /// Lets the controller take one sample while it gathers: each position as a 48-bit word holding
+        /// counts times I108 * 32. A sample is not started once fewer than the reserve remain.
+        /// </summary>
+        public void AddGatheredSample(double xMm, double yMm, double commandedXMm, double commandedYMm)
+        {
+            if (!_gathering || _gathered.Count + GatherReserveWords > _bufferWords)
+            {
+                return;
+            }
+            _gathered.Add(PositionWord(xMm));
+            _gathered.Add(PositionWord(yMm));
+            _gathered.Add(PositionWord(commandedXMm));
+            _gathered.Add(PositionWord(commandedYMm));
+        }
+
+        private static string PositionWord(double mm)
+        {
+            long units = (long)Math.Round(mm * StageBounds.CountsPerMm * PositionUnitsPerCount);
+            return (units & 0xFFFFFFFFFFFFL).ToString("X12", CultureInfo.InvariantCulture);
+        }
+
+        private string AnswerGather(string command)
+        {
+            Match settings = GatherSettingsQuery.Match(command);
+            if (settings.Success)
+            {
+                StringBuilder answer = new StringBuilder();
+                foreach (string name in command.Split(' '))
+                {
+                    answer.Append(GatherSetting(name)).Append("\r\n");
+                }
+                return answer.ToString();
+            }
+
+            Match write = GatherSettingWrite.Match(command);
+            if (write.Success)
+            {
+                _gatherSettings[write.Groups[1].Value] = write.Groups[2].Value;
+                return string.Empty;
+            }
+
+            if (string.Equals(command, "SIZE", StringComparison.OrdinalIgnoreCase))
+            {
+                return _freeWords.ToString(CultureInfo.InvariantCulture) + "\r\n";
+            }
+            if (command == "I10")
+            {
+                return "3713991\r\n";
+            }
+            if (command == "I108 I208")
+            {
+                return "96\r\n96\r\n";
+            }
+
+            Match pointer = GatherPointerRead.Match(command);
+            if (pointer.Success)
+            {
+                int bufferStart = TopOfFreeMemory - _bufferWords;
+                int word = _bufferWords == 0
+                    ? TopOfFreeMemory
+                    : pointer.Groups[1].Value == "X" ? bufferStart : bufferStart + _gathered.Count;
+                return word.ToString("X6", CultureInfo.InvariantCulture) + "\r\n";
+            }
+
+            if (string.Equals(command, "ENDGATHER", StringComparison.OrdinalIgnoreCase))
+            {
+                _gathering = false;
+                return string.Empty;
+            }
+            if (string.Equals(command, "DELETE GATHER", StringComparison.OrdinalIgnoreCase))
+            {
+                _freeWords += _bufferWords;
+                _bufferWords = 0;
+                _gathered.Clear();
+                _gathering = false;
+                return string.Empty;
+            }
+
+            Match define = DefineGather.Match(command);
+            if (define.Success)
+            {
+                if (_gathering)
+                {
+                    return "\aERR003\r\n";
+                }
+                _freeWords += _bufferWords;
+                _bufferWords = int.Parse(define.Groups[1].Value, CultureInfo.InvariantCulture);
+                _freeWords -= _bufferWords;
+                _gathered.Clear();
+                return string.Empty;
+            }
+            if (string.Equals(command, "GATHER", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_bufferWords == 0)
+                {
+                    return "\aERR003\r\n";
+                }
+                _gathering = true;
+                return string.Empty;
+            }
+
+            Match list = ListGather.Match(command);
+            if (!list.Success)
+            {
+                return null;
+            }
+            int start = int.Parse(list.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (start >= _gathered.Count)
+            {
+                return "\aERR003\r\n";
+            }
+            int length = Math.Min(int.Parse(list.Groups[2].Value, CultureInfo.InvariantCulture), _gathered.Count - start);
+            StringBuilder page = new StringBuilder();
+            for (int i = 0; i < length; i++)
+            {
+                if (i > 0)
+                {
+                    page.Append(i % 16 == 0 ? "\r\n" : " ");
+                }
+                page.Append(_gathered[start + i]);
+            }
+            page.Append("\r\n");
+            string listing = page.ToString();
+            return GatherListingTransform != null ? GatherListingTransform(listing) : listing;
+        }
 
         public List<string> GetProgram(int number)
         {
@@ -122,6 +311,12 @@ namespace UpperComputer.Tests.Helpers
                     _entry.Add(intruder);
                 }
                 return string.Empty;
+            }
+
+            string gather = AnswerGather(command);
+            if (gather != null)
+            {
+                return gather;
             }
 
             Match select = RapidSpeedSelectWrite.Match(command);
