@@ -24,6 +24,16 @@ namespace UpperComputer.Services.PathPlanning.Strategies
             public double MaxSpeedMmPerSec;
         }
 
+        private sealed class PiecePlan
+        {
+            public PathPrimitive Primitive;
+            public double PieceLengthMm;
+            public double SpeedMmPerSec;
+            public double StartLimitMm;
+            public double EndLimitMm;
+            public GeoPoint JunctionTangent;
+        }
+
         public InterpolationResult Generate(
             IReadOnlyList<PathContour> orderedContours,
             PathPlanningOptions options)
@@ -94,100 +104,52 @@ namespace UpperComputer.Services.PathPlanning.Strategies
 
         private static List<PvtNode> DiscretizeChain(SmoothSubChain chain, PathPlanningOptions options)
         {
-            List<PvtNode> nodes = new List<PvtNode>();
-            double maxLineStepMm = Math.Max(1.0, Math.Min(options.FeedrateMmPerSec * 2.5, 25.0));
-
-            for (int i = 0; i < chain.Primitives.Count; i++)
+            // A piece leaves its chord by up to 4/27 of an end tangent vector, at most twice the piece's length: hence 27/8.
+            double crossTrack = 27.0 / 8.0 * options.MaxChordErrorMm;
+            int count = chain.Primitives.Count;
+            PiecePlan[] pieces = new PiecePlan[count];
+            PiecePlan before = null;
+            for (int i = 0; i < count; i++)
             {
-                PathPrimitive prim = chain.Primitives[i];
-                LinePrimitive line = prim as LinePrimitive;
-                if (line != null)
+                PiecePlan piece = PlanPieces(chain.Primitives[i], count == 1, options);
+                pieces[i] = piece;
+                if (piece == null)
                 {
-                    double len = line.Length;
-                    if (len < 1e-6)
-                    {
-                        continue;
-                    }
-
-                    // Ensure enough interior nodes so start/end ramp pieces stay monotonic and <= 4000 ms.
-                    int segments = Math.Max(1, (int)Math.Ceiling(len / maxLineStepMm));
-                    if (chain.Primitives.Count == 1 && segments < 3 && len > 0.5)
-                    {
-                        segments = 3;
-                    }
-
-                    GeoPoint tangent = line.TangentAtStart();
-                    int startIdx = nodes.Count == 0 ? 0 : 1;
-                    for (int k = startIdx; k <= segments; k++)
-                    {
-                        double dist = len * k / segments;
-                        nodes.Add(new PvtNode
-                        {
-                            Point = line.EvaluateAtDistance(dist),
-                            Tangent = tangent,
-                            MaxSpeedMmPerSec = options.FeedrateMmPerSec
-                        });
-                    }
+                    continue;
                 }
-                else
+
+                if (before != null)
                 {
-                    ArcPrimitive arc = (ArcPrimitive)prim;
-                    double absSweep = Math.Abs(arc.SweepAngleDeg);
-                    double ratio = Math.Min(0.5, options.MaxChordErrorMm / Math.Max(arc.Radius, 1e-6));
-                    double maxStepRad = 2.0 * Math.Acos(Math.Max(-1.0, 1.0 - ratio));
-                    double maxStepDeg = Math.Min(MaxArcStepDeg, Math.Max(1.0, maxStepRad * 180.0 / Math.PI));
-
-                    int minArcSegs = arc.IsFullCircle ? MinSegmentsPerFullCircle : Math.Max(2, (int)Math.Ceiling(absSweep / MaxArcStepDeg));
-                    int segments = Math.Max(minArcSegs, (int)Math.Ceiling(absSweep / maxStepDeg));
-
-                    // Also ensure individual arc sub-segments never require T > 4000 ms even at curvature-limited speed.
-                    double curvSpeed = Math.Max(0.5, Math.Min(options.FeedrateMmPerSec, Math.Sqrt(options.MaxAccelMmPerSec2 * arc.Radius)));
-                    int timeSegs = (int)Math.Ceiling((arc.Length / curvSpeed) / 3.0);
-                    if (timeSegs > segments)
-                    {
-                        segments = timeSegs;
-                    }
-
-                    // PMAC calculates each PVT piece on the fly: keep piece time at or above the safe minimum
-                    // whenever the arc is long enough to allow it (tiny arcs keep their geometric subdivision).
-                    int floorSegs = (int)Math.Floor((arc.Length / curvSpeed) / (TrajectoryKinematics.MinimumSafeBlockMs / 1000.0));
-                    if (floorSegs >= 2 && floorSegs < segments)
-                    {
-                        segments = floorSegs;
-                    }
-
-                    int startIdx = nodes.Count == 0 ? 0 : 1;
-                    for (int k = startIdx; k <= segments; k++)
-                    {
-                        double dist = arc.Length * k / segments;
-                        nodes.Add(new PvtNode
-                        {
-                            Point = arc.EvaluateAtDistance(dist),
-                            Tangent = arc.TangentAtDistance(dist),
-                            MaxSpeedMmPerSec = curvSpeed
-                        });
-                    }
+                    BlendCorner(before, piece, crossTrack);
                 }
+                before = piece;
             }
 
-            // Smooth shared junction tangents between adjacent line/arc primitives inside the C1 chain.
-            if (nodes.Count >= 3)
+            List<PvtNode> nodes = new List<PvtNode>();
+            for (int i = 0; i < count; i++)
             {
-                for (int i = 1; i < nodes.Count - 1; i++)
+                PiecePlan piece = pieces[i];
+                if (piece == null)
                 {
-                    double dx = nodes[i + 1].Point.X - nodes[i - 1].Point.X;
-                    double dy = nodes[i + 1].Point.Y - nodes[i - 1].Point.Y;
-                    double chordLen = Math.Sqrt(dx * dx + dy * dy);
-                    if (chordLen > 1e-9)
+                    continue;
+                }
+
+                PathPrimitive prim = piece.Primitive;
+                List<double> distances = NodeDistances(piece);
+                int startIdx = nodes.Count == 0 ? 0 : 1;
+                for (int k = startIdx; k < distances.Count; k++)
+                {
+                    GeoPoint tangent = prim.TangentAtDistance(distances[k]);
+                    if (k == distances.Count - 1)
                     {
-                        GeoPoint chordTan = new GeoPoint(dx / chordLen, dy / chordLen);
-                        // Keep analytic arc tangent when aligned; blend softly at polyline bends.
-                        double dot = chordTan.X * nodes[i].Tangent.X + chordTan.Y * nodes[i].Tangent.Y;
-                        if (dot < 0.999)
-                        {
-                            nodes[i].Tangent = chordTan;
-                        }
+                        tangent = piece.JunctionTangent ?? tangent;
                     }
+                    nodes.Add(new PvtNode
+                    {
+                        Point = prim.EvaluateAtDistance(distances[k]),
+                        Tangent = tangent,
+                        MaxSpeedMmPerSec = piece.SpeedMmPerSec
+                    });
                 }
             }
 
@@ -217,6 +179,148 @@ namespace UpperComputer.Services.PathPlanning.Strategies
             }
 
             return cleaned;
+        }
+
+        /// <summary>Null for a line too short to carry a node.</summary>
+        private static PiecePlan PlanPieces(PathPrimitive prim, bool alone, PathPlanningOptions options)
+        {
+            LinePrimitive line = prim as LinePrimitive;
+            if (line == null)
+            {
+                return PlanArcPieces((ArcPrimitive)prim, options);
+            }
+
+            if (line.Length < 1e-6)
+            {
+                return null;
+            }
+
+            // Ensure enough interior nodes so start/end ramp pieces stay monotonic and <= 4000 ms.
+            double maxLineStepMm = Math.Max(1.0, Math.Min(options.FeedrateMmPerSec * 2.5, 25.0));
+            int segments = Math.Max(1, (int)Math.Ceiling(line.Length / maxLineStepMm));
+            if (alone && segments < 3 && line.Length > 0.5)
+            {
+                segments = 3;
+            }
+            return new PiecePlan
+            {
+                Primitive = line,
+                PieceLengthMm = line.Length / segments,
+                SpeedMmPerSec = options.FeedrateMmPerSec
+            };
+        }
+
+        private static PiecePlan PlanArcPieces(ArcPrimitive arc, PathPlanningOptions options)
+        {
+            double absSweep = Math.Abs(arc.SweepAngleDeg);
+            double ratio = Math.Min(0.5, options.MaxChordErrorMm / Math.Max(arc.Radius, 1e-6));
+            double maxStepRad = 2.0 * Math.Acos(Math.Max(-1.0, 1.0 - ratio));
+            double maxStepDeg = Math.Min(MaxArcStepDeg, Math.Max(1.0, maxStepRad * 180.0 / Math.PI));
+
+            int minArcSegs = arc.IsFullCircle ? MinSegmentsPerFullCircle : Math.Max(2, (int)Math.Ceiling(absSweep / MaxArcStepDeg));
+            int segments = Math.Max(minArcSegs, (int)Math.Ceiling(absSweep / maxStepDeg));
+
+            // Also ensure individual arc sub-segments never require T > 4000 ms even at curvature-limited speed.
+            double curvSpeed = Math.Max(0.5, Math.Min(options.FeedrateMmPerSec, Math.Sqrt(options.MaxAccelMmPerSec2 * arc.Radius)));
+            int timeSegs = (int)Math.Ceiling((arc.Length / curvSpeed) / 3.0);
+            if (timeSegs > segments)
+            {
+                segments = timeSegs;
+            }
+
+            // PMAC calculates each PVT piece on the fly: keep piece time at or above the safe minimum
+            // whenever the arc is long enough to allow it (tiny arcs keep their geometric subdivision).
+            int floorSegs = (int)Math.Floor((arc.Length / curvSpeed) / (TrajectoryKinematics.MinimumSafeBlockMs / 1000.0));
+            if (floorSegs >= 2 && floorSegs < segments)
+            {
+                segments = floorSegs;
+            }
+
+            return new PiecePlan
+            {
+                Primitive = arc,
+                PieceLengthMm = arc.Length / segments,
+                SpeedMmPerSec = curvSpeed
+            };
+        }
+
+        private static void BlendCorner(PiecePlan before, PiecePlan after, double crossTrack)
+        {
+            PathPrimitive first = before.Primitive;
+            PathPrimitive second = after.Primitive;
+            GeoPoint a = first.TangentAtEnd();
+            GeoPoint b = second.TangentAtStart();
+            double turnRad = TrajectoryKinematics.TurningAngleDeg(a, b) * Math.PI / 180.0;
+            if (turnRad <= 0.0)
+            {
+                return;
+            }
+
+            // The chord over the two pieces parts the turn as their lengths do, but stays inside the turn: curved pieces send it astray.
+            double turnSign = a.X * b.Y - a.Y * b.X >= 0.0 ? 1.0 : -1.0;
+            GeoPoint p = first.EvaluateAtDistance(first.Length - before.PieceLengthMm);
+            GeoPoint q = second.EvaluateAtDistance(after.PieceLengthMm);
+            double cx = q.X - p.X;
+            double cy = q.Y - p.Y;
+            double chordLen = Math.Sqrt(cx * cx + cy * cy);
+            double along = cx * a.X + cy * a.Y;
+            double across = turnSign * (cy * a.X - cx * a.Y);
+            double shareRad = 0.0;
+            if (chordLen > 1e-9 && along / chordLen < 0.999)
+            {
+                shareRad = Math.Max(0.0, Math.Min(turnRad, Math.Atan2(across, along)));
+            }
+
+            if (before.PieceLengthMm * Math.Sin(shareRad) > crossTrack || after.PieceLengthMm * Math.Sin(turnRad - shareRad) > crossTrack)
+            {
+                // Too long for its share of the turn as laid out: share the turn alike instead.
+                shareRad = 0.5 * turnRad;
+                before.EndLimitMm = crossTrack / Math.Sin(shareRad);
+                after.StartLimitMm = before.EndLimitMm;
+            }
+
+            if (shareRad > 0.0)
+            {
+                double cos = Math.Cos(shareRad);
+                double sin = turnSign * Math.Sin(shareRad);
+                before.JunctionTangent = new GeoPoint(cos * a.X - sin * a.Y, cos * a.Y + sin * a.X);
+            }
+        }
+
+        private static List<double> NodeDistances(PiecePlan piece)
+        {
+            double length = piece.Primitive.Length;
+            double head = piece.StartLimitMm < piece.PieceLengthMm ? piece.StartLimitMm : 0.0;
+            double tail = piece.EndLimitMm < piece.PieceLengthMm ? piece.EndLimitMm : 0.0;
+
+            // Neither shortened piece may take more room than leaves a piece as long as itself between them.
+            if (head > 0.0 && tail > 0.0 && length > 2.0 * Math.Min(head, tail))
+            {
+                head = Math.Min(head, length / 3.0);
+                tail = Math.Min(tail, length / 3.0);
+            }
+            else
+            {
+                head = Math.Min(head, length / 2.0);
+                tail = Math.Min(tail, length / 2.0);
+            }
+
+            double rest = length - head - tail;
+            int middle = rest > 1e-9 ? Math.Max(1, (int)Math.Ceiling(rest / piece.PieceLengthMm)) : 0;
+            List<double> distances = new List<double>(middle + 3) { 0.0 };
+            if (head > 0.0)
+            {
+                distances.Add(head);
+            }
+            for (int k = 1; k <= middle; k++)
+            {
+                distances.Add(head + rest * k / middle);
+            }
+            if (tail > 0.0)
+            {
+                distances.Add(length);
+            }
+            return distances;
         }
 
         private static double[] ComputeVelocityProfile(List<PvtNode> nodes, PathPlanningOptions options)

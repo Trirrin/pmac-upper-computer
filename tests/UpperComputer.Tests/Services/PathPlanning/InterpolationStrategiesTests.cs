@@ -116,6 +116,66 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
+        [DataRow(17.9, 23.56, 5.52, false)]
+        [DataRow(17.9, 23.56, 5.52, true)]
+        [DataRow(0.68, 1.19, 23.08, false)]
+        [DataRow(0.68, 1.19, 23.08, true)]
+        public void PmacPvt_BlendedBendBetweenLinesOfUnequalLength_StaysWithinChordError(
+            double turnDeg,
+            double firstLength,
+            double secondLength,
+            bool reversed)
+        {
+            // Blended (under the exact-stop angle): the long piece bulges in proportion to its length where the tangent is off its chord.
+            double turnRad = turnDeg * Math.PI / 180.0;
+            GeoPoint start = new GeoPoint(20.0, 60.0);
+            GeoPoint corner = new GeoPoint(start.X + firstLength, start.Y);
+            GeoPoint end = new GeoPoint(corner.X + secondLength * Math.Cos(turnRad), corner.Y + secondLength * Math.Sin(turnRad));
+            PolylineShape path = new PolylineShape();
+            path.Points.Add(start);
+            path.Points.Add(corner);
+            path.Points.Add(end);
+            if (reversed)
+            {
+                path.Points.Reverse();
+            }
+
+            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
+            PathPlanningOptions opt = new PathPlanningOptions { StrategyId = "pmac-pvt", SequencerId = "preserve-order" };
+            MotionPlan plan = pipeline.Plan(new GeoShape[] { path }, Bounds, opt);
+
+            Assert.IsFalse(plan.HasErrors, string.Join("; ", plan.Diagnostics.Select(d => d.Code)));
+            Assert.IsLessThanOrEqualTo(opt.MaxChordErrorMm, plan.Accuracy.MaxErrorMm, "The blended bend must stay within the chord error of the two lines.");
+            Assert.IsFalse(
+                plan.Diagnostics.Any(d => d.Code == TrajectoryKinematics.ShortBlockTimeDiagnosticCode),
+                "Rounding the bend must not create pieces shorter than PMAC's safe block time at the default feed.");
+        }
+
+        [TestMethod]
+        public void PmacPvt_TangentArcsCurvingOppositeWays_KeepTheTangentTheyShare()
+        {
+            // The arcs meet tangentially, centers on opposite sides of the shared tangent: the chord over the meeting
+            // cuts across that S although the tangent does not turn.
+            List<GeoShape> shapes = new List<GeoShape>
+            {
+                new ArcShape { Center = new GeoPoint(30, 40), Radius = 5, StartAngle = 90, EndAngle = 180 },
+                new ArcShape { Center = new GeoPoint(20, 40), Radius = 5, StartAngle = 270, EndAngle = 360 }
+            };
+
+            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
+            PathPlanningOptions opt = new PathPlanningOptions { StrategyId = "pmac-pvt", SequencerId = "preserve-order" };
+            MotionPlan plan = pipeline.Plan(shapes, Bounds, opt);
+
+            GeoPoint meeting = plan.OrderedContours[0].Primitives[1].Start;
+            List<PvtBlock> into = plan.Blocks.OfType<PvtBlock>().Where(b => PathPrimitive.Distance(b.End, meeting) < 1e-6).ToList();
+            Assert.HasCount(1, into, "Exactly one piece must end where the arcs meet.");
+            double speed = Math.Sqrt(into[0].EndVelocityMmPerSec.X * into[0].EndVelocityMmPerSec.X + into[0].EndVelocityMmPerSec.Y * into[0].EndVelocityMmPerSec.Y);
+            Assert.IsGreaterThan(0.0, speed, "The meeting is tangent, so the tool does not stop there.");
+            Assert.AreEqual(0.0, into[0].EndVelocityMmPerSec.X, 1e-6 * speed, "The shared tangent is vertical.");
+            Assert.IsLessThan(0.01, plan.Accuracy.MaxErrorMm, "Both arcs are followed as closely as a lone arc.");
+        }
+
+        [TestMethod]
         public void PmacSpline1_FivePointPreCompensation_MeasurablyReducesCircleError()
         {
             List<GeoShape> shapes = new List<GeoShape>
