@@ -207,7 +207,9 @@ namespace UpperComputer.Tests.Ui
                 List<string> commands = bench.Pmac.SentCommands;
                 Assert.AreEqual("ENDGATHER", commands[0], "A gather buffer would hold memory the program needs.");
                 Assert.AreEqual("DELETE GATHER", commands[1]);
-                Assert.IsTrue(commands.Skip(2).All(command => command.StartsWith("LIST PROG 10,", StringComparison.Ordinal)));
+                Assert.AreEqual("CLOSE", commands[2], "What a streamed run left open would keep the commands that follow.");
+                Assert.AreEqual("&1 DELETE ROT", commands[3]);
+                Assert.IsTrue(commands.Skip(4).All(command => command.StartsWith("LIST PROG 10,", StringComparison.Ordinal)));
                 StringAssert.Contains(bench.Form.MachineStatusLabel.Text, "未重新下载");
             }
         }

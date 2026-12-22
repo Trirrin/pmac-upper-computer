@@ -144,6 +144,9 @@
     <Compile Include="Services\PathPlanning\PathPlanningPipeline.cs" />
     <Compile Include="Services\PathPlanning\MachineTrajectoryComparison.cs" />
     <Compile Include="Services\PathPlanning\PmacGatherRun.cs" />
+    <Compile Include="Services\PathPlanning\PmacProgramWords.cs" />
+    <Compile Include="Services\PathPlanning\PmacRotaryFeeder.cs" />
+    <Compile Include="Services\PathPlanning\PmacRotaryBuffer.cs" />
     <Compile Include="Ui\CanvasPanel.cs" />
     <Compile Include="Ui\StageMapControl.cs">
       <SubType>Component</SubType>

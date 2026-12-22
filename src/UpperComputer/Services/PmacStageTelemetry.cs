@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Text;
 using UpperComputer.Models;
+using UpperComputer.Services.PathPlanning;
 
 namespace UpperComputer.Services
 {
@@ -21,7 +22,7 @@ namespace UpperComputer.Services
         {
             xMm = 0;
             yMm = 0;
-            if (service == null || !service.IsConnected)
+            if (!CanAsk(service))
             {
                 return false;
             }
@@ -50,7 +51,7 @@ namespace UpperComputer.Services
         public static bool TryReadHomed(IPmacService service, out bool isHomed)
         {
             isHomed = false;
-            if (service == null || !service.IsConnected)
+            if (!CanAsk(service))
             {
                 return false;
             }
@@ -81,7 +82,7 @@ namespace UpperComputer.Services
         public static bool TryReadHomingState(IPmacService service, out int state)
         {
             state = 0;
-            if (service == null || !service.IsConnected)
+            if (!CanAsk(service))
             {
                 return false;
             }
@@ -102,7 +103,7 @@ namespace UpperComputer.Services
         {
             speedX = 0;
             speedY = 0;
-            if (service == null || !service.IsConnected)
+            if (!CanAsk(service))
             {
                 return false;
             }
@@ -166,7 +167,7 @@ namespace UpperComputer.Services
         public static StageBounds ReadSoftLimits(IPmacService service)
         {
             StageBounds fallback = StageBounds.DefaultSoftLimits;
-            if (service == null || !service.IsConnected)
+            if (!CanAsk(service))
             {
                 return fallback;
             }
@@ -247,10 +248,16 @@ namespace UpperComputer.Services
             return true;
         }
 
+        /// <summary>False while a rotary program buffer of this process is open: PMAC would keep the read as a program line.</summary>
+        private static bool CanAsk(IPmacService service)
+        {
+            return service != null && service.IsConnected && !PmacRotaryBuffer.IsOpenOnPort;
+        }
+
         private static bool TryReadValues(IPmacService service, string[] names, out double[] values)
         {
             values = null;
-            if (service == null || !service.IsConnected)
+            if (!CanAsk(service))
             {
                 return false;
             }

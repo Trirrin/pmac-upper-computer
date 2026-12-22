@@ -193,6 +193,20 @@ namespace UpperComputer.Services
 
             _plan = null;
             _programText = null;
+
+            // A rotary buffer, open or only defined, is what a streamed run leaves when it cannot undo
+            // itself. It goes after the gather buffer, which PMAC requires to be deleted first.
+            ProgramStructure structure = PmacProgramText.Parse(programText);
+            if (structure.IsValid)
+            {
+                string left = PmacRotaryBuffer.Discard(_service, structure.CoordinateSystem);
+                if (left != null)
+                {
+                    SetStatus(left, true);
+                    return false;
+                }
+            }
+
             ProgramInstallResult result = _installer.Install(programText, false);
             LastReadbackText = result.ReadbackText;
             if (result.SlotOccupied)
