@@ -122,6 +122,17 @@ namespace UpperComputer.Services
             set;
         }
 
+        /// <summary>
+        /// Whether a run records the axes with the controller's data gathering for the measured
+        /// comparison. False leaves the controller's gather settings and buffer memory alone, and
+        /// <see cref="LastRun"/> stays null.
+        /// </summary>
+        public bool GatherEnabled
+        {
+            get;
+            set;
+        } = true;
+
         public string StatusMessage
         {
             get { return _statusMessage; }
@@ -141,7 +152,8 @@ namespace UpperComputer.Services
 
         /// <summary>
         /// The positions the controller reported during the last run that ended, with the plan it ran. Null
-        /// until a run has ended, and from the moment a new run starts until it ends.
+        /// until a run has ended, from the moment a new run starts until it ends, and after a run started
+        /// with <see cref="GatherEnabled"/> false.
         /// </summary>
         public MachineTrajectoryRecord LastRun
         {
@@ -250,7 +262,7 @@ namespace UpperComputer.Services
             {
                 error = SelectProgramRapidSpeed();
             }
-            if (error == null)
+            if (error == null && GatherEnabled)
             {
                 _gather = new PmacGatherRun();
                 error = _gather.Begin(_service, GatheredMs(_plan));
@@ -304,7 +316,10 @@ namespace UpperComputer.Services
             return plan.Statistics.EstimatedDurationSec * 1250.0 + 2000.0 + LongestDwellMs(plan) + EarlyStopExtraMs;
         }
 
-        /// <summary>Reads the motors once and updates progress; ends the run when the program completes, stops early, or goes unobserved.</summary>
+        /// <summary>
+        /// Reads the motors once and updates progress; ends the run when the program completes, stops early,
+        /// or goes unobserved. While it goes on, the controller's gather buffer is read out.
+        /// </summary>
         public void Poll()
         {
             if (_state != MotionExecutorState.Running || _stopPhase != StopPhase.None)
@@ -348,6 +363,12 @@ namespace UpperComputer.Services
             {
                 FinishCompleted(xMm, yMm);
                 return;
+            }
+
+            // The buffer wraps, so it is read out while the run lasts.
+            if (_gather != null)
+            {
+                _gather.Poll(_service);
             }
 
             if (!idle)

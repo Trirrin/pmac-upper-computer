@@ -87,7 +87,8 @@ namespace UpperComputer.Tests.Services.PathPlanning
                     new MachineTrajectorySample(4.4, 5.5, 0, 5.5, 0.02, false)
                 },
                 2.2,
-                false);
+                false,
+                0);
             MachineTrajectoryReport report = MachineTrajectoryComparison.Compare(plan, record);
 
             string[] lines = TrajectoryCsvExporter.BuildMachineTrajectoryCsv(report)

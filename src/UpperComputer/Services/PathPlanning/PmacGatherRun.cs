@@ -10,49 +10,119 @@ namespace UpperComputer.Services.PathPlanning
 {
     /// <summary>
     /// One use of the controller's data gathering while a program runs. GATHER stores the registers named
-    /// in I5001-I5004, every I5049 servo cycles, in a buffer of buffer memory; LIST GATHER reports that
-    /// buffer once the run is over. The gather settings are global, so they are read before they are
-    /// changed and written back after the buffer has been read and deleted.
+    /// in I5001-I5005, every I5049 servo cycles; the servo counter is one of them and says when each sample
+    /// was taken. With I5000 = 1 the storage pointer goes back to the start of the buffer once the buffer
+    /// is full, so a run of any length is gathered without a break. LIST GATHER is refused while such a
+    /// buffer is gathered into, so <see cref="Poll"/> reads the words between where the storage pointer
+    /// was last read and where it is now straight from memory, before the pointer comes round and writes
+    /// over them. The gather settings are global, so they are read before they are changed and written
+    /// back after the buffer is deleted.
     /// </summary>
     internal sealed class PmacGatherRun
     {
-        /// <summary>Four 48-bit sources, one long word each: the actual and the commanded position of X and of Y.</summary>
-        public const int SourcesPerSample = 4;
+        /// <summary>Four positions and the servo counter: one 48-bit word each.</summary>
+        public const int SourcesPerSample = 5;
 
         /// <summary>
         /// Words at the end of the buffer that stay unused: the Clipper starts no sample once fewer remain
-        /// (it stopped with 47 words left, 2026-12-16), whatever the sample takes.
+        /// (it stopped with 47 words left, 2026-12-16), whatever the sample takes, and wraps there too
+        /// (2026-12-22: 71 samples of five words in 400 words).
         /// </summary>
         public const int ReserveWords = 48;
 
-        /// <summary>The longest sampling period accepted, however long the plan; a plan that needs a longer one is refused.</summary>
+        /// <summary>
+        /// The longest sampling period. A run whose samples do not fit the buffer at a shorter period is
+        /// recorded at it.
+        /// </summary>
         public const double MaximumPeriodMs = 100.0;
 
         private const int HeadroomWords = 64;
         private const int MinimumSamples = 10;
 
-        /// <summary>LIST GATHER reports 13 characters to a word, 16 words to a line; 96 words made 1248 characters on the Clipper.</summary>
-        private const int PageWords = 96;
+        /// <summary>
+        /// 19 samples, 95 words, to a page: about 1235 characters, which took about 24 ms on the Clipper
+        /// (2026-12-22). A whole number of samples, so that what has been read always ends at a sample.
+        /// </summary>
+        private const int PageWords = SourcesPerSample * 19;
+
+        // Three pages leave time for the poll of the axes in the 100 ms between two polls.
+        private const int MaxPagesPerPoll = 3;
+
+        private const int CounterMask = 0xFFFFFF;
+        private const int AddressMask = 0x3FFFFF;
 
         // $8 gathers a register's X and Y words as one 48-bit value. In the SRM's motor registers $88 is
-        // the commanded position and $8B the actual position, $80 apart from one motor to the next.
+        // the commanded position and $8B the actual position, $80 apart from one motor to the next. The
+        // servo counter is X:$000000, the upper word of D:$000000.
         private const string ActualX = "$80008B";
         private const string ActualY = "$80010B";
         private const string CommandedX = "$800088";
         private const string CommandedY = "$800108";
+        private const string ServoCounter = "$800000";
 
-        private static readonly string[] SettingNames = { "I5000", "I5001", "I5002", "I5003", "I5004", "I5049", "I5050" };
-        private const string SettingsQuery = "I5000 I5001 I5002 I5003 I5004 I5049 I5050";
+        private static readonly string[] SettingNames = { "I5000", "I5001", "I5002", "I5003", "I5004", "I5005", "I5049", "I5050" };
+        private const string SettingsQuery = "I5000 I5001 I5002 I5003 I5004 I5005 I5049 I5050";
 
         private readonly string[] _settingsBefore = new string[SettingNames.Length];
+        private readonly List<string> _words = new List<string>();
+
         private int _periodCycles;
         private double _periodMs;
-        private int _bufferWords;
+        private double _servoMs;
+
+        // The buffer's start address, and how many words of it the pointer writes before it wraps.
+        private int _startAddress;
+        private int _capacityWords;
 
         // A position register holds counts times Ixx08 * 32 (Clipper: 1536 for 0.5 counts with I108 = 96).
         private double _positionUnitsPerCountX;
         private double _positionUnitsPerCountY;
         private bool _settingsChanged;
+
+        // The servo counter read just before GATHER: time 0 of the record.
+        private int _counterOrigin;
+
+        // Where the buffer has been read to, in words from its start.
+        private int _readPosition;
+
+        /// <summary>
+        /// The shortest sampling period, in servo cycles, whose samples cover <paramref name="coveredMs"/>
+        /// within <paramref name="bufferWords"/>, at most the longest accepted. False when the buffer holds
+        /// fewer than a few samples or a servo cycle is longer than the longest period.
+        /// </summary>
+        internal static bool TryPlan(double coveredMs, int bufferWords, double servoMs, out int periodCycles)
+        {
+            periodCycles = 0;
+            long usable = (long)bufferWords - ReserveWords;
+            if (servoMs <= 0.0 || coveredMs <= 0.0 || usable < MinimumSamples * SourcesPerSample)
+            {
+                return false;
+            }
+            int longestCycles = (int)Math.Floor(MaximumPeriodMs / servoMs);
+            if (longestCycles < 1)
+            {
+                return false;
+            }
+            periodCycles = longestCycles;
+            for (int cycles = 1; cycles < longestCycles; cycles++)
+            {
+                if (Math.Ceiling(coveredMs / (cycles * servoMs)) * SourcesPerSample <= usable)
+                {
+                    periodCycles = cycles;
+                    break;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Words the pointer writes into a buffer of <paramref name="bufferWords"/> before it wraps: the
+        /// controller starts a sample while 48 words or more remain.
+        /// </summary>
+        internal static int CapacityWords(int bufferWords)
+        {
+            return SourcesPerSample * ((bufferWords - ReserveWords) / SourcesPerSample + 1);
+        }
 
         /// <summary>
         /// Keeps the gather settings, sizes the buffer to what the controller has free, and starts
@@ -77,10 +147,9 @@ namespace UpperComputer.Services.PathPlanning
             {
                 return string.Format(
                     CultureInfo.InvariantCulture,
-                    "空闲内存 {0} 字放不下这次运行的 GATHER 采集（按 {1:0.0} s 计算，采样周期上限 {2:0} ms）",
+                    "空闲内存 {0} 字，放不下 GATHER 采集缓冲区（至少 {1} 个样本）",
                     freeWords,
-                    coveredMs / 1000.0,
-                    MaximumPeriodMs);
+                    MinimumSamples);
             }
 
             string[] settings = SettingsFor(_periodCycles);
@@ -120,7 +189,8 @@ namespace UpperComputer.Services.PathPlanning
             }
             _positionUnitsPerCountX = scales[0] * 32.0;
             _positionUnitsPerCountY = scales[1] * 32.0;
-            _periodMs = _periodCycles * ServoMs(servoTime);
+            _servoMs = ServoMs(servoTime);
+            _periodMs = _periodCycles * _servoMs;
 
             string reply;
             if (!service.TrySendCommand("ENDGATHER", out reply))
@@ -132,8 +202,9 @@ namespace UpperComputer.Services.PathPlanning
             {
                 return define + " 被拒：" + PmacCommandError.Describe(reply);
             }
-            _bufferWords = bufferWords;
+            _capacityWords = CapacityWords(bufferWords);
 
+            // The upper two bits of the start pointer are not part of the address.
             string start = null;
             string storage = null;
             failure = ReadPointer(service, 'X', out start);
@@ -142,10 +213,19 @@ namespace UpperComputer.Services.PathPlanning
             {
                 return failure;
             }
-            if (start != storage)
+            if (Address(start) != Address(storage))
             {
                 return "定义采集缓冲区后指针不一致：起始 " + start + "，存储 " + storage;
             }
+            _startAddress = Address(start);
+
+            string counter;
+            if (!service.TrySendCommand("RHX:$000000,1", out counter) || !IsHex(counter.Trim()) || counter.Trim().Length > 6)
+            {
+                return "读取伺服计数器失败：" + PmacCommandError.Describe(counter);
+            }
+            _counterOrigin = Convert.ToInt32(counter.Trim(), 16);
+
             if (!service.TrySendCommand("GATHER", out reply))
             {
                 return "启动采集失败：" + PmacCommandError.Describe(reply);
@@ -154,33 +234,19 @@ namespace UpperComputer.Services.PathPlanning
         }
 
         /// <summary>
-        /// The shortest sampling period, in servo cycles, whose samples cover <paramref name="coveredMs"/>
-        /// within <paramref name="bufferWords"/>. False when even the longest accepted period does not.
+        /// While the program runs: reads the words between where the buffer was read to and where the
+        /// storage pointer is, at most three pages. A page that does not come back whole is asked for again
+        /// at the next call.
         /// </summary>
-        internal static bool TryPlan(double coveredMs, int bufferWords, double servoMs, out int periodCycles)
+        internal void Poll(IPmacService service)
         {
-            periodCycles = 0;
-            long usable = (long)bufferWords - ReserveWords;
-            if (servoMs <= 0.0 || coveredMs <= 0.0 || usable < MinimumSamples * SourcesPerSample)
-            {
-                return false;
-            }
-            int longestCycles = (int)Math.Floor(MaximumPeriodMs / servoMs);
-            for (int cycles = 1; cycles <= longestCycles; cycles++)
-            {
-                if (Math.Ceiling(coveredMs / (cycles * servoMs)) * SourcesPerSample <= usable)
-                {
-                    periodCycles = cycles;
-                    return true;
-                }
-            }
-            return false;
+            ReadUpTo(service, MaxPagesPerPoll);
         }
 
         /// <summary>
-        /// Ends gathering, reads the buffer, deletes it, and puts the gather settings back. Returns the
-        /// record, or null when the buffer could not be read; <paramref name="left"/> names what the
-        /// operator has to do by hand.
+        /// Ends gathering, reads what is left of the buffer, deletes it, and puts the gather settings back.
+        /// Returns the record, or null when no whole sample was read; <paramref name="left"/> names what the
+        /// operator has to do by hand, and why the record stops where it does.
         /// </summary>
         internal MachineTrajectoryRecord Finish(
             IPmacService service,
@@ -192,7 +258,6 @@ namespace UpperComputer.Services.PathPlanning
         {
             left = null;
             List<string> unresolved = new List<string>();
-            List<string> words = new List<string>();
             string failure = null;
 
             string reply;
@@ -200,14 +265,9 @@ namespace UpperComputer.Services.PathPlanning
             {
                 failure = "结束采集失败：" + PmacCommandError.Describe(reply);
             }
-
-            int usedWords = 0;
-            bool truncated = false;
-            if (failure == null) failure = ReadUsedWords(service, out usedWords);
             if (failure == null)
             {
-                truncated = _bufferWords - usedWords < ReserveWords;
-                failure = ReadWords(service, usedWords, words);
+                failure = ReadUpTo(service, int.MaxValue);
             }
 
             if (!service.TrySendCommand("DELETE GATHER", out reply))
@@ -220,38 +280,69 @@ namespace UpperComputer.Services.PathPlanning
                 unresolved.Add(notRestored);
             }
 
-            if (failure != null)
-            {
-                unresolved.Insert(0, "实机轨迹没有读到：" + failure);
-                left = string.Join("；", unresolved.ToArray());
-                return null;
-            }
-            if (unresolved.Count > 0)
-            {
-                left = string.Join("；", unresolved.ToArray());
-            }
-
-            int sampleCount = usedWords / SourcesPerSample;
+            // Every word read belongs to a whole sample: the pointer and the pages both advance by samples.
+            List<MachineTrajectorySample> samples = new List<MachineTrajectorySample>(_words.Count / SourcesPerSample);
             TrajectoryTracker tracker = new TrajectoryTracker(plan.SimulatedTrajectory);
-            List<MachineTrajectorySample> samples = new List<MachineTrajectorySample>(sampleCount);
-            for (int i = 0; i < sampleCount; i++)
+            int lostSamples = 0;
+            int previousCounter = 0;
+            for (int first = 0; first < _words.Count; first += SourcesPerSample)
             {
-                double timeMs = i * _periodMs;
-                double xMm = ToMm(words[i * SourcesPerSample], _positionUnitsPerCountX);
-                double yMm = ToMm(words[i * SourcesPerSample + 1], _positionUnitsPerCountY);
-                double commandedXMm = ToMm(words[i * SourcesPerSample + 2], _positionUnitsPerCountX);
-                double commandedYMm = ToMm(words[i * SourcesPerSample + 3], _positionUnitsPerCountY);
+                int counter = Counter(_words[first + 4]);
+                if (samples.Count > 0)
+                {
+                    // The pointer may have gone round over unread samples, as while the program is held:
+                    // the counter says how many lie between this sample and the one before.
+                    int step = (counter - previousCounter) & CounterMask;
+                    if (step < _periodCycles || step >= CounterMask / 2 || step % _periodCycles != 0)
+                    {
+                        continue;
+                    }
+                    lostSamples += step / _periodCycles - 1;
+                }
+                previousCounter = counter;
+                double xMm = ToMm(_words[first], _positionUnitsPerCountX);
+                double yMm = ToMm(_words[first + 1], _positionUnitsPerCountY);
+                double timeMs = ((counter - _counterOrigin) & CounterMask) * _servoMs;
                 int matched = tracker.Advance(xMm, yMm, timeMs);
                 samples.Add(new MachineTrajectorySample(
                     timeMs,
                     xMm,
                     yMm,
-                    commandedXMm,
-                    commandedYMm,
+                    ToMm(_words[first + 2], _positionUnitsPerCountX),
+                    ToMm(_words[first + 3], _positionUnitsPerCountY),
                     matched >= 0 && plan.SimulatedTrajectory[matched].IsRapid));
             }
 
-            return new MachineTrajectoryRecord(plan, programNumber, startedAt, completedNormally, samples, _periodMs, truncated);
+            if (failure != null)
+            {
+                unresolved.Insert(
+                    0,
+                    samples.Count > 0
+                        ? string.Format(
+                            CultureInfo.InvariantCulture,
+                            "实机轨迹只记录到 {0:0.00} s：{1}",
+                            samples[samples.Count - 1].TimeMs / 1000.0,
+                            failure)
+                        : "实机轨迹没有读到：" + failure);
+            }
+            if (unresolved.Count > 0)
+            {
+                left = string.Join("；", unresolved.ToArray());
+            }
+            if (samples.Count == 0)
+            {
+                return null;
+            }
+
+            return new MachineTrajectoryRecord(
+                plan,
+                programNumber,
+                startedAt,
+                completedNormally,
+                samples,
+                _periodMs,
+                failure != null,
+                lostSamples);
         }
 
         /// <summary>
@@ -284,13 +375,102 @@ namespace UpperComputer.Services.PathPlanning
 
         private static string[] SettingsFor(int periodCycles)
         {
-            // I5000 = 0 keeps the buffer in regular RAM and stops gathering at its end instead of wrapping.
-            return new[] { "0", ActualX, ActualY, CommandedX, CommandedY, periodCycles.ToString(CultureInfo.InvariantCulture), "$F" };
+            // I5000 = 1 keeps the buffer in regular RAM and has the pointer wrap at its end.
+            return new[] { "1", ActualX, ActualY, CommandedX, CommandedY, ServoCounter, periodCycles.ToString(CultureInfo.InvariantCulture), "$1F" };
         }
 
         private static double ServoMs(double i10)
         {
             return i10 / 8388608.0;
+        }
+
+        /// <summary>
+        /// Reads what lies between where the buffer was read to and where the storage pointer is, at most
+        /// <paramref name="pages"/> pages of it, each stopping where the buffer wraps. That stretch always
+        /// holds the newest words: the pointer writes over it only when it comes round again. Null, or why
+        /// the pointer could not be read or a page did not come back whole; the pages before it are kept.
+        /// </summary>
+        private string ReadUpTo(IPmacService service, int pages)
+        {
+            string storage;
+            string failure = ReadPointer(service, 'Y', out storage);
+            if (failure != null)
+            {
+                return failure;
+            }
+            int position = Address(storage) - _startAddress;
+            if (position < 0 || position > _capacityWords || position % SourcesPerSample != 0)
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "采集缓冲区指针超出范围：起始 {0}，存储 {1}，可写 {2}",
+                    _startAddress.ToString("X6", CultureInfo.InvariantCulture),
+                    storage,
+                    _capacityWords);
+            }
+
+            // The pointer stands anywhere from one sample in to the end of the buffer, so the stretch is
+            // taken without a remainder: at the end it is the whole buffer, not nothing.
+            int unread = position >= _readPosition
+                ? position - _readPosition
+                : position + _capacityWords - _readPosition;
+            for (int taken = 0; taken < pages && unread > 0; taken++)
+            {
+                int count = Math.Min(Math.Min(PageWords, unread), _capacityWords - _readPosition);
+                failure = ReadWords(service, _readPosition, count);
+                if (failure != null)
+                {
+                    return failure;
+                }
+                _readPosition = (_readPosition + count) % _capacityWords;
+                unread -= count;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Null and <paramref name="count"/> words of the buffer from word <paramref name="first"/>, 12
+        /// hexadecimal digits each; or why the page did not come back whole.
+        /// </summary>
+        private string ReadWords(IPmacService service, int first, int count)
+        {
+            string answer;
+            string command = string.Format(
+                CultureInfo.InvariantCulture,
+                "RHL:${0:X6},{1}",
+                _startAddress + first,
+                count);
+            if (!service.TrySendCommand(command, out answer))
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "第 {0} 页读取失败：{1}",
+                    first / PageWords + 1,
+                    PmacCommandError.Describe(answer));
+            }
+            string[] page = PmacStageTelemetry.Tokenize(answer);
+            if (page.Length != count)
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "第 {0} 页应答不完整：应有 {1} 个字，收到 {2} 个",
+                    first / PageWords + 1,
+                    count,
+                    page.Length);
+            }
+            foreach (string word in page)
+            {
+                if (word.Length != 12 || !IsHex(word))
+                {
+                    return string.Format(
+                        CultureInfo.InvariantCulture,
+                        "第 {0} 页应答格式异常：[{1}]",
+                        first / PageWords + 1,
+                        word);
+                }
+            }
+            _words.AddRange(page);
+            return null;
         }
 
         /// <summary>Null and the settings as the controller reports them, each on its own line; or why they could not be read.</summary>
@@ -373,35 +553,6 @@ namespace UpperComputer.Services.PathPlanning
                 commands);
         }
 
-        /// <summary>Null, or why the buffer could not be measured. The buffer took <paramref name="usedWords"/> words.</summary>
-        private string ReadUsedWords(IPmacService service, out int usedWords)
-        {
-            usedWords = 0;
-            string start = null;
-            string storage = null;
-            string failure = ReadPointer(service, 'X', out start);
-            if (failure == null) failure = ReadPointer(service, 'Y', out storage);
-            if (failure != null)
-            {
-                return failure;
-            }
-            usedWords = Convert.ToInt32(storage, 16) - Convert.ToInt32(start, 16);
-            if (usedWords < 0 || usedWords > _bufferWords)
-            {
-                return string.Format(
-                    CultureInfo.InvariantCulture,
-                    "采集缓冲区指针超出范围：起始 {0}，存储 {1}，长度 {2}",
-                    start,
-                    storage,
-                    _bufferWords);
-            }
-            if (usedWords < SourcesPerSample)
-            {
-                return "控制器没有采到样本";
-            }
-            return null;
-        }
-
         /// <summary>Null and the six-hex-digit word at X:$003120 or Y:$003120; or why it could not be read.</summary>
         private static string ReadPointer(IPmacService service, char register, out string word)
         {
@@ -418,46 +569,20 @@ namespace UpperComputer.Services.PathPlanning
             return null;
         }
 
-        /// <summary>Null and the first <paramref name="usedWords"/> words of the buffer, 12 hexadecimal digits each; or why a page did not come back whole.</summary>
-        private static string ReadWords(IPmacService service, int usedWords, List<string> words)
+        private static int Address(string pointer)
         {
-            for (int start = 0; start < usedWords; start += PageWords)
-            {
-                int length = Math.Min(PageWords, usedWords - start);
-                string answer;
-                string command = string.Format(CultureInfo.InvariantCulture, "LIST GATHER {0},{1}", start, length);
-                if (!service.TrySendCommand(command, out answer))
-                {
-                    return string.Format(
-                        CultureInfo.InvariantCulture,
-                        "第 {0} 页读取失败：{1}",
-                        start / PageWords + 1,
-                        PmacCommandError.Describe(answer));
-                }
-                string[] page = PmacStageTelemetry.Tokenize(answer);
-                if (page.Length != length)
-                {
-                    return string.Format(
-                        CultureInfo.InvariantCulture,
-                        "第 {0} 页应答不完整：应有 {1} 个字，收到 {2} 个",
-                        start / PageWords + 1,
-                        length,
-                        page.Length);
-                }
-                for (int i = 0; i < page.Length; i++)
-                {
-                    if (page[i].Length != 12 || !IsHex(page[i]))
-                    {
-                        return string.Format(
-                            CultureInfo.InvariantCulture,
-                            "第 {0} 页应答格式异常：[{1}]",
-                            start / PageWords + 1,
-                            page[i]);
-                    }
-                }
-                words.AddRange(page);
-            }
-            return null;
+            return Convert.ToInt32(pointer, 16) & AddressMask;
+        }
+
+        private static ulong ParseWord(string word)
+        {
+            return ulong.Parse(word, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The servo counter: the upper 24 bits of a gathered word.</summary>
+        private static int Counter(string word)
+        {
+            return (int)(ParseWord(word) >> 24) & CounterMask;
         }
 
         private static string ReadNumber(IPmacService service, string query, out double value)
@@ -494,7 +619,7 @@ namespace UpperComputer.Services.PathPlanning
         /// <summary>Counts of a 48-bit two's-complement register, as millimeters. The register holds counts times <paramref name="unitsPerCount"/>.</summary>
         private static double ToMm(string word, double unitsPerCount)
         {
-            ulong raw = ulong.Parse(word, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            ulong raw = ParseWord(word);
             long units = raw >= (1UL << 47) ? unchecked((long)raw - (1L << 48)) : (long)raw;
             return units / unitsPerCount / StageBounds.CountsPerMm;
         }

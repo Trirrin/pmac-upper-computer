@@ -89,6 +89,7 @@ namespace UpperComputer.Ui
         private Button _btnInstall;
         private Button _btnMachineRun;
         private Button _btnMachineStop;
+        private CheckBox _chkErrorAnalysis;
         private Label _lblMachineStatus;
         private Button _btnPlayPause;
         private Button _btnResetPlay;
@@ -257,6 +258,7 @@ namespace UpperComputer.Ui
         internal Button InstallButton { get { return _btnInstall; } }
         internal Button MachineRunButton { get { return _btnMachineRun; } }
         internal Button MachineStopButton { get { return _btnMachineStop; } }
+        internal CheckBox ErrorAnalysisCheckBox { get { return _chkErrorAnalysis; } }
         internal Button PlayButton { get { return _btnPlayPause; } }
         internal Label MachineStatusLabel { get { return _lblMachineStatus; } }
         internal Panel PlanInputs { get { return _leftPanel; } }
@@ -877,17 +879,33 @@ namespace UpperComputer.Ui
             _btnMachineStop = new Button { Text = "停止", Location = new Point(156, 4), Size = new Size(62, 26) };
             _btnMachineStop.Click += delegate { StopMachineMotion(); };
 
-            Label title = new Label { Text = "实机:", AutoSize = true, Location = new Point(226, 9) };
+            _chkErrorAnalysis = new CheckBox
+            {
+                Text = "误差分析",
+                Location = new Point(226, 8),
+                AutoSize = true,
+                Checked = true
+            };
+            _chkErrorAnalysis.CheckedChanged += delegate
+            {
+                _machine.GatherEnabled = _chkErrorAnalysis.Checked;
+                UpdateMeasuredComparison();
+            };
+            _machineToolTip.SetToolTip(
+                _chkErrorAnalysis,
+                "运行时用控制器 GATHER 采集两轴的实际与指令位置，结束后在「实机对比」页与规划对比；不勾选则不采集，控制器的采集设置与缓冲区都不动");
+
+            Label title = new Label { Text = "实机:", AutoSize = true, Location = new Point(314, 9) };
 
             _lblMachineStatus = new Label
             {
                 AutoEllipsis = true,
-                Location = new Point(260, 9),
-                Size = new Size(300, 17),
+                Location = new Point(348, 9),
+                Size = new Size(212, 17),
                 ForeColor = SystemColors.GrayText
             };
 
-            bar.Controls.AddRange(new Control[] { _btnInstall, _btnMachineRun, _btnMachineStop, title, _lblMachineStatus });
+            bar.Controls.AddRange(new Control[] { _btnInstall, _btnMachineRun, _btnMachineStop, _chkErrorAnalysis, title, _lblMachineStatus });
             bar.Resize += delegate
             {
                 _lblMachineStatus.Width = Math.Max(120, bar.ClientSize.Width - _lblMachineStatus.Left - 8);
@@ -1453,8 +1471,12 @@ namespace UpperComputer.Ui
                 UpdatePlayButtonText();
                 if (_machine.Start() == null)
                 {
-                    // The last record is of a run that is over; this one is written while the program runs.
-                    _machineReport = null;
+                    // A gathered run writes its record while the program runs, so the last one goes; without
+                    // error analysis the last one stays.
+                    if (_chkErrorAnalysis.Checked)
+                    {
+                        _machineReport = null;
+                    }
                     UpdateMeasuredComparison();
                 }
             }
@@ -1499,6 +1521,7 @@ namespace UpperComputer.Ui
                 ? "暂停"
                 : _machine.State == MotionExecutorState.Paused ? "继续" : "运行";
             _btnMachineStop.Enabled = active;
+            _chkErrorAnalysis.Enabled = !active;
             _btnPlayPause.Enabled = !active;
             _btnResetPlay.Enabled = !active;
             _trkTimeline.Enabled = !active;
@@ -1678,10 +1701,14 @@ namespace UpperComputer.Ui
         {
             SyncMachineTimer();
 
-            // The executor seals the record of the run before it raises Completed.
+            // The executor seals the record of the run before it raises Completed. A run without error
+            // analysis leaves the report of an earlier run in place.
             MachineTrajectoryRecord record = _machine.LastRun;
-            _machineReport = record != null ? MachineTrajectoryComparison.Compare(record.Plan, record) : null;
-            UpdateMeasuredComparison();
+            if (record != null)
+            {
+                _machineReport = MachineTrajectoryComparison.Compare(record.Plan, record);
+                UpdateMeasuredComparison();
+            }
 
             if (_planStale)
             {
@@ -1716,7 +1743,9 @@ namespace UpperComputer.Ui
             MachineTrajectoryReport report = _machineReport;
             if (report == null)
             {
-                _lblRunInfo.Text = "尚无实机轨迹：从「运行」启动起，控制器用 GATHER 采集两轴的实际位置与指令位置，程序结束后在这里与规划路径对比";
+                _lblRunInfo.Text = _chkErrorAnalysis.Checked
+                    ? "尚无实机轨迹：从「运行」启动起，控制器用 GATHER 采集两轴的实际位置与指令位置，程序结束后在这里与规划路径对比"
+                    : "未采集实机轨迹：「误差分析」未勾选时不采集，要对比请先勾选再运行";
                 _lblSampling.Text = string.Empty;
                 _lblWorstDeviation.Text = string.Empty;
                 return;
@@ -1745,11 +1774,18 @@ namespace UpperComputer.Ui
                 record.SamplePeriodMs,
                 report.RapidSampleCount,
                 record.DurationMs / 1000.0);
+            if (record.LostSamples > 0)
+            {
+                sampling.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "  缺 {0} 个样本（没来得及读出就被覆盖）",
+                    record.LostSamples);
+            }
             if (record.IsTruncated)
             {
                 sampling.AppendFormat(
                     CultureInfo.InvariantCulture,
-                    "  缓冲区在 {0:0.00} s 写满，之后的轨迹没有记录",
+                    "  记录在 {0:0.00} s 中断，之后的轨迹没有记录",
                     record.DurationMs / 1000.0);
             }
             _lblSampling.Text = sampling.ToString();

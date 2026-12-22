@@ -39,7 +39,7 @@ namespace UpperComputer.Tests.Ui
         private static Bitmap RenderMeasured(MotionPlan plan, params MachineTrajectorySample[] samples)
         {
             MachineTrajectoryRecord record = new MachineTrajectoryRecord(
-                plan, 10, new DateTime(2026, 12, 21, 12, 0, 0), true, samples, 10.0, false);
+                plan, 10, new DateTime(2026, 12, 21, 12, 0, 0), true, samples, 10.0, false, 0);
             using (ProfileChartControl chart = new ProfileChartControl
             {
                 Size = new Size(420, 220),

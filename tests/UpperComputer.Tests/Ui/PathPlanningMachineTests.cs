@@ -365,6 +365,154 @@ namespace UpperComputer.Tests.Ui
         }
 
         [TestMethod]
+        public void ErrorAnalysis_CannotBeSwitchedWhileTheProgramRuns()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                Assert.IsTrue(bench.Form.ErrorAnalysisCheckBox.Checked);
+                Assert.IsTrue(bench.Form.ErrorAnalysisCheckBox.Enabled);
+
+                bench.StartProgram();
+
+                Assert.IsFalse(bench.Form.ErrorAnalysisCheckBox.Enabled);
+
+                FakeStage.SetMoving(bench.Pmac, false);
+                bench.Form.MachineStopButton.PerformClick();
+
+                Assert.IsTrue(bench.Form.ErrorAnalysisCheckBox.Enabled);
+            }
+        }
+
+        [TestMethod]
+        public void ErrorAnalysis_SwitchedOff_RunsWithoutGathering_AndKeepsTheReportOfTheLastRecordedRun()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                bench.StartProgram();
+                bench.RunToTheEnd();
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+
+                bench.Form.ErrorAnalysisCheckBox.Checked = false;
+                bench.Pmac.SentCommands.Clear();
+
+                // The axes are back at the position the program starts from.
+                FakeStage.SetPosition(bench.Pmac, 0, 0);
+                bench.StartProgram();
+                bench.RunToTheEnd();
+
+                Assert.IsFalse(bench.Pmac.SentCommands.Contains("GATHER"), "Gathering is not started for the run.");
+                Assert.IsFalse(bench.Pmac.SentCommands.Any(c => c.StartsWith("DEFINE GATHER", StringComparison.Ordinal)));
+                Assert.IsFalse(bench.Pmac.SentCommands.Any(c => c.StartsWith("I50", StringComparison.Ordinal)), "The gather settings are not written.");
+                Assert.AreSame(report, bench.Form.MachineReport, "A run that was not recorded leaves the last record as it was.");
+                Assert.AreNotEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
+                Assert.IsTrue(bench.Form.ExportMachineCsvButton.Enabled);
+                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsFalse(bench.Controller.IsGathering);
+                Assert.AreEqual("$8000A5", bench.Controller.GatherSetting("I5001"));
+            }
+        }
+
+        [TestMethod]
+        public void ErrorAnalysis_SwitchedOff_WithNoRecordYet_TheTabSaysTheRunWasNotRecorded()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Form.ErrorAnalysisCheckBox.Checked = false;
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "未采集实机轨迹");
+
+                bench.Connect();
+                bench.StartProgram();
+                bench.RunToTheEnd();
+
+                Assert.IsNull(bench.Form.MachineReport, bench.Form.MachineStatusLabel.Text);
+                Assert.AreNotEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
+                Assert.IsFalse(bench.Form.ExportMachineCsvButton.Enabled);
+                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "未采集实机轨迹");
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "误差分析");
+            }
+        }
+
+        [TestMethod]
+        public void Run_LongerThanOneBuffer_IsRecordedWhole_AndTheTabSaysNothingIsMissing()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                // A line that takes 50 s at 5 mm/s, with buffer memory for 58 samples at the longest period,
+                // so that the buffer's pointer goes round about every 6 s of the run.
+                bench.Controller.FreeWords = 400;
+                bench.Shapes.Clear();
+                bench.Shapes.Add(new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(250, 0) });
+                bench.Form.FeedInput.Value = 5;
+                bench.Form.Replan();
+                bench.Connect();
+                bench.StartProgram();
+
+                bench.RunToTheEnd();
+
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                Assert.AreNotEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
+                Assert.IsTrue(report.Record.CompletedNormally);
+                Assert.IsFalse(report.Record.IsTruncated);
+                Assert.AreEqual(0, report.Record.LostSamples);
+                // The workbench maps 1:1 about the middle of the stage, so the end is where the plan has it.
+                IReadOnlyList<TrajectorySample> planned = bench.Form.CurrentPlan.SimulatedTrajectory;
+                MachineTrajectorySample last = report.Record.Samples[report.Record.Samples.Count - 1];
+                Assert.AreEqual(planned[planned.Count - 1].XMm, last.XMm, 1e-9);
+                Assert.AreEqual(planned[planned.Count - 1].YMm, last.YMm, 1e-9);
+                Assert.IsGreaterThan(planned[planned.Count - 1].TimeMs / 1000.0 - 0.5, last.TimeMs / 1000.0);
+                StringAssert.StartsWith(bench.Form.SamplingLabel.Text, "采样 ");
+                Assert.IsFalse(bench.Form.SamplingLabel.Text.Contains("缺"), bench.Form.SamplingLabel.Text);
+                Assert.AreEqual(4, bench.Form.MachineComparisonGrid.Rows.Count);
+                Assert.AreSame(report.Deviations, bench.Form.MachineComparisonChart.MeasuredDeviations);
+                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsFalse(bench.Controller.IsGathering);
+                Assert.AreEqual("$8000A5", bench.Controller.GatherSetting("I5001"));
+                PathPlanningFormTests.RenderControlToBitmap(bench.Form.MachineComparisonChart);
+                PathPlanningFormTests.RenderControlToBitmap(bench.Form.Viewport);
+            }
+        }
+
+        [TestMethod]
+        public void Run_WhenSamplesWereWrittenOverBeforeTheyWereRead_TheTabSaysHowManyAreMissing()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                // As above: the buffer's pointer goes round about every 6 s.
+                bench.Controller.FreeWords = 400;
+                bench.Shapes.Clear();
+                bench.Shapes.Add(new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(250, 0) });
+                bench.Form.FeedInput.Value = 5;
+                bench.Form.Replan();
+                bench.Connect();
+                bench.StartProgram();
+                bench.AdvanceTo(1000);
+
+                // Ten seconds pass without a poll, as while the program is held or the window cannot read:
+                // nothing is read meanwhile, so the pointer goes round over samples that were not read.
+                for (double t = 11100; t < bench.TotalTimeMs; t += 100)
+                {
+                    bench.AdvanceTo(t);
+                }
+                bench.AdvanceTo(bench.TotalTimeMs + 200);
+
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                Assert.AreNotEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
+                Assert.IsTrue(report.Record.CompletedNormally);
+                Assert.IsFalse(report.Record.IsTruncated);
+                Assert.IsGreaterThan(0, report.Record.LostSamples);
+                StringAssert.Contains(
+                    bench.Form.SamplingLabel.Text,
+                    string.Format(CultureInfo.InvariantCulture, "缺 {0} 个样本", report.Record.LostSamples));
+            }
+        }
+
+        [TestMethod]
         public void Install_WhenTheControllerRejectsAStatement_ShowsTheErrorAndKeepsRunDisabled()
         {
             using (Workbench bench = new Workbench(message => true))

@@ -5,8 +5,8 @@ namespace UpperComputer.Models.PathPlanning
 {
     /// <summary>
     /// One sample the controller's data gathering took while a program ran: where the axes were, and
-    /// where they were commanded to be. Time is counted from the first sample, which the controller takes
-    /// one sampling period after gathering starts, a few milliseconds before the program does.
+    /// where they were commanded to be. Time is counted from the start of the gathering, by the
+    /// controller's servo counter, which is gathered with the positions.
     /// </summary>
     public sealed class MachineTrajectorySample
     {
@@ -51,8 +51,14 @@ namespace UpperComputer.Models.PathPlanning
         /// <summary>Time between two samples: I5049 servo cycles of the controller.</summary>
         public double SamplePeriodMs { get; }
 
-        /// <summary>True when the buffer filled before the run was over, so the end of the run is not in the record.</summary>
+        /// <summary>True when the record stops before the run did, because a page of the buffer did not come back whole.</summary>
         public bool IsTruncated { get; }
+
+        /// <summary>
+        /// Samples the buffer wrapped over before they were read, so the record has gaps of that many
+        /// periods.
+        /// </summary>
+        public int LostSamples { get; }
 
         public double DurationMs
         {
@@ -66,7 +72,8 @@ namespace UpperComputer.Models.PathPlanning
             bool completedNormally,
             IReadOnlyList<MachineTrajectorySample> samples,
             double samplePeriodMs,
-            bool isTruncated)
+            bool isTruncated,
+            int lostSamples)
         {
             if (plan == null) throw new ArgumentNullException("plan");
             Plan = plan;
@@ -76,6 +83,7 @@ namespace UpperComputer.Models.PathPlanning
             Samples = samples ?? new MachineTrajectorySample[0];
             SamplePeriodMs = samplePeriodMs;
             IsTruncated = isTruncated;
+            LostSamples = lostSamples;
         }
     }
 

@@ -44,7 +44,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
         private static MachineTrajectoryReport Compare(MotionPlan plan, params MachineTrajectorySample[] samples)
         {
             MachineTrajectoryRecord record = new MachineTrajectoryRecord(
-                plan, 10, new DateTime(2026, 12, 16, 20, 0, 0), true, samples, 2.0, false);
+                plan, 10, new DateTime(2026, 12, 16, 20, 0, 0), true, samples, 2.0, false, 0);
             return MachineTrajectoryComparison.Compare(plan, record);
         }
 
