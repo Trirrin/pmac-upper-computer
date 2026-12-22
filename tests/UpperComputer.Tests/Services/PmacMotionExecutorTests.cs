@@ -859,7 +859,7 @@ namespace UpperComputer.Tests.Services
         }
 
         // A line that takes 50 s at 5 mm/s, with 400 free words of buffer memory: the buffer holds 58
-        // samples at the longest period, so its pointer goes round about every 6 s.
+        // samples, so its pointer goes round about every 0.6 s at the sampling period.
         private static Rig CreateLongRig()
         {
             Rig rig = Rig.Create(new GeoPoint(0, 0), new GeoPoint(250, 0), 5.0);
@@ -872,7 +872,6 @@ namespace UpperComputer.Tests.Services
         {
             Rig rig = CreateLongRig();
             rig.InstallAndStart();
-            Assert.AreEqual(225, int.Parse(rig.Controller.GatherSetting("I5049"), CultureInfo.InvariantCulture), "No shorter period fits the buffer.");
             double periodMs = rig.SamplePeriodMs;
 
             rig.RunToTheEnd();
@@ -969,7 +968,7 @@ namespace UpperComputer.Tests.Services
             Assert.IsTrue(record.CompletedNormally);
             Assert.AreSame(rig.Plan, record.Plan);
             Assert.AreEqual(10, record.ProgramNumber);
-            Assert.AreEqual(periodMs, record.SamplePeriodMs, 1e-12, "I5049 as planned, before the settings were put back.");
+            Assert.AreEqual(periodMs, record.SamplePeriodMs, 1e-12, "The sampling period, read before the settings were put back.");
             Assert.IsFalse(record.IsTruncated);
             Assert.IsTrue(
                 record.Samples.Count == gathered || record.Samples.Count == gathered - 1,
@@ -997,7 +996,7 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual("$F", rig.Controller.GatherSetting("I5050"));
             List<string> commands = rig.Service.SentCommands;
             string firstPage = commands.First(c => c.StartsWith("RHL:", StringComparison.Ordinal));
-            Assert.AreEqual("RHL:$00EF03,95", firstPage, "The buffer is read from its start, straight from memory.");
+            Assert.IsTrue(firstPage.StartsWith("RHL:$00EF03,", StringComparison.Ordinal), firstPage + ": the buffer is read from its start, straight from memory.");
             Assert.IsLessThan(commands.IndexOf(firstPage), commands.IndexOf("&1B10R"));
         }
 
@@ -1027,9 +1026,9 @@ namespace UpperComputer.Tests.Services
 
             // Gathering runs on while the program is held and nothing is read, so the pointer goes round.
             rig.Executor.Pause();
-            rig.NowMs += 10000;
+            rig.NowMs += 20000;
             rig.Poll();
-            int gathered = 1 + (int)Math.Floor(11000 / rig.SamplePeriodMs);
+            int gathered = 1 + (int)Math.Floor(21000 / rig.SamplePeriodMs);
             int newest = (rig.Controller.GatherPosition - 285 + 6220) % 6220 / 5;
             FakeStage.SetMoving(rig.Service, false);
             rig.Executor.Stop();

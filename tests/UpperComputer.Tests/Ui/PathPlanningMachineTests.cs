@@ -441,8 +441,8 @@ namespace UpperComputer.Tests.Ui
         {
             using (Workbench bench = new Workbench(message => true))
             {
-                // A line that takes 50 s at 5 mm/s, with buffer memory for 58 samples at the longest period,
-                // so that the buffer's pointer goes round about every 6 s of the run.
+                // A line that takes 50 s at 5 mm/s, with buffer memory for 58 samples, so that the buffer's
+                // pointer goes round about every 0.6 s of the run.
                 bench.Controller.FreeWords = 400;
                 bench.Shapes.Clear();
                 bench.Shapes.Add(new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(250, 0) });
@@ -482,7 +482,7 @@ namespace UpperComputer.Tests.Ui
         {
             using (Workbench bench = new Workbench(message => true))
             {
-                // As above: the buffer's pointer goes round about every 6 s.
+                // As above: the buffer's pointer goes round about every 0.6 s.
                 bench.Controller.FreeWords = 400;
                 bench.Shapes.Clear();
                 bench.Shapes.Add(new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(250, 0) });

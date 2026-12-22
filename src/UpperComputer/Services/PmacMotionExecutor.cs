@@ -265,7 +265,7 @@ namespace UpperComputer.Services
             if (error == null && GatherEnabled)
             {
                 _gather = new PmacGatherRun();
-                error = _gather.Begin(_service, GatheredMs(_plan));
+                error = _gather.Begin(_service);
             }
             if (error == null && !_service.TrySendCommand(Command("B{0}R", _programNumber), out answer))
             {
@@ -305,15 +305,6 @@ namespace UpperComputer.Services
             SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 运行中", _programNumber), false);
             RaiseProgress();
             return null;
-        }
-
-        /// <summary>
-        /// How long gathering has to be able to run: a quarter longer than the plan takes in the model, in
-        /// case the axes take longer, plus the time the workbench can need to see that the run is over.
-        /// </summary>
-        private static double GatheredMs(MotionPlan plan)
-        {
-            return plan.Statistics.EstimatedDurationSec * 1250.0 + 2000.0 + LongestDwellMs(plan) + EarlyStopExtraMs;
         }
 
         /// <summary>

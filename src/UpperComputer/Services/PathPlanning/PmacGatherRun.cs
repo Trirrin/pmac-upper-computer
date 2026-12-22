@@ -31,10 +31,10 @@ namespace UpperComputer.Services.PathPlanning
         public const int ReserveWords = 48;
 
         /// <summary>
-        /// The longest sampling period. A run whose samples do not fit the buffer at a shorter period is
-        /// recorded at it.
+        /// The sampling period, the same for every run: the buffer wraps and is read out while the run
+        /// lasts. At it the pointer writes about 500 words a second, half a page between two polls of 100 ms.
         /// </summary>
-        public const double MaximumPeriodMs = 100.0;
+        public const double SamplingPeriodMs = 10.0;
 
         private const int HeadroomWords = 64;
         private const int MinimumSamples = 10;
@@ -86,32 +86,18 @@ namespace UpperComputer.Services.PathPlanning
         private int _readPosition;
 
         /// <summary>
-        /// The shortest sampling period, in servo cycles, whose samples cover <paramref name="coveredMs"/>
-        /// within <paramref name="bufferWords"/>, at most the longest accepted. False when the buffer holds
-        /// fewer than a few samples or a servo cycle is longer than the longest period.
+        /// The sampling period in servo cycles, as whole cycles, on a controller whose servo cycle takes
+        /// <paramref name="servoMs"/>. False when a cycle is longer than the period or the buffer of
+        /// <paramref name="bufferWords"/> holds fewer than a few samples.
         /// </summary>
-        internal static bool TryPlan(double coveredMs, int bufferWords, double servoMs, out int periodCycles)
+        internal static bool TryPeriod(int bufferWords, double servoMs, out int periodCycles)
         {
             periodCycles = 0;
-            long usable = (long)bufferWords - ReserveWords;
-            if (servoMs <= 0.0 || coveredMs <= 0.0 || usable < MinimumSamples * SourcesPerSample)
+            if (servoMs <= 0.0 || servoMs > SamplingPeriodMs || bufferWords - ReserveWords < MinimumSamples * SourcesPerSample)
             {
                 return false;
             }
-            int longestCycles = (int)Math.Floor(MaximumPeriodMs / servoMs);
-            if (longestCycles < 1)
-            {
-                return false;
-            }
-            periodCycles = longestCycles;
-            for (int cycles = 1; cycles < longestCycles; cycles++)
-            {
-                if (Math.Ceiling(coveredMs / (cycles * servoMs)) * SourcesPerSample <= usable)
-                {
-                    periodCycles = cycles;
-                    break;
-                }
-            }
+            periodCycles = (int)Math.Floor(SamplingPeriodMs / servoMs);
             return true;
         }
 
@@ -126,10 +112,10 @@ namespace UpperComputer.Services.PathPlanning
 
         /// <summary>
         /// Keeps the gather settings, sizes the buffer to what the controller has free, and starts
-        /// gathering at the shortest period whose samples cover <paramref name="coveredMs"/>. Returns null
-        /// once gathering runs, or why it does not; <see cref="Abandon"/> undoes what was changed either way.
+        /// gathering at the sampling period. Returns null once gathering runs, or why it does not;
+        /// <see cref="Abandon"/> undoes what was changed either way.
         /// </summary>
-        internal string Begin(IPmacService service, double coveredMs)
+        internal string Begin(IPmacService service)
         {
             string failure = ReadSettings(service, _settingsBefore);
             double freeMemory = 0.0;
@@ -143,7 +129,7 @@ namespace UpperComputer.Services.PathPlanning
             int freeWords = (int)Math.Floor(freeMemory);
 
             int bufferWords = freeWords - HeadroomWords;
-            if (!TryPlan(coveredMs, bufferWords, ServoMs(servoTime), out _periodCycles))
+            if (!TryPeriod(bufferWords, ServoMs(servoTime), out _periodCycles))
             {
                 return string.Format(
                     CultureInfo.InvariantCulture,

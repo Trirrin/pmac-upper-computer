@@ -79,37 +79,23 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void TryPlan_TakesTheShortestPeriodWhoseSamplesCoverTheRun()
+        public void TryPeriod_IsTheSamplingPeriodInWholeServoCycles()
         {
             int period;
 
-            // 1243 samples fit; 700 ms at every second servo cycle takes 791 of them.
-            Assert.IsTrue(PmacGatherRun.TryPlan(700.0, BufferWords, ServoMs, out period));
-            Assert.AreEqual(2, period);
-            Assert.IsTrue(PmacGatherRun.TryPlan(500.0, BufferWords, ServoMs, out period));
-            Assert.AreEqual(1, period);
-
-            Assert.IsTrue(PmacGatherRun.TryPlan(15400.0, BufferWords, ServoMs, out period));
-            Assert.AreEqual(28, period);
+            // 10 ms is 22.6 servo cycles on the Clipper.
+            Assert.IsTrue(PmacGatherRun.TryPeriod(BufferWords, ServoMs, out period));
+            Assert.AreEqual(22, period);
         }
 
         [TestMethod]
-        public void TryPlan_ARunTooLongForOneBuffer_TakesTheLongestPeriod()
+        public void TryPeriod_RefusesABufferTooSmallForAFewSamples_AndAServoCycleLongerThanThePeriod()
         {
             int period;
 
-            // 200 s takes 2008 samples even at the longest period, more than the 1243 that fit.
-            Assert.IsTrue(PmacGatherRun.TryPlan(200000.0, BufferWords, ServoMs, out period));
-            Assert.AreEqual(225, period, "The most servo cycles in 100 ms.");
-        }
-
-        [TestMethod]
-        public void TryPlan_RefusesABufferTooSmallForAFewSamples()
-        {
-            int period;
-
-            Assert.IsFalse(PmacGatherRun.TryPlan(1000.0, 80, ServoMs, out period));
-            Assert.IsFalse(PmacGatherRun.TryPlan(1000.0, BufferWords, 0.0, out period));
+            Assert.IsFalse(PmacGatherRun.TryPeriod(80, ServoMs, out period));
+            Assert.IsFalse(PmacGatherRun.TryPeriod(BufferWords, 0.0, out period));
+            Assert.IsFalse(PmacGatherRun.TryPeriod(BufferWords, 20.0, out period));
         }
 
         [TestMethod]
@@ -128,7 +114,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacController controller = new FakePmacController(service);
             PmacGatherRun run = new PmacGatherRun();
 
-            string failure = run.Begin(service, 700.0);
+            string failure = run.Begin(service);
 
             Assert.IsNull(failure);
             Assert.AreEqual("1", controller.GatherSetting("I5000"), "The buffer wraps.");
@@ -137,7 +123,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.AreEqual("$800088", controller.GatherSetting("I5003"), "X commanded position");
             Assert.AreEqual("$800108", controller.GatherSetting("I5004"), "Y commanded position");
             Assert.AreEqual("$800000", controller.GatherSetting("I5005"), "The servo counter");
-            Assert.AreEqual("2", controller.GatherSetting("I5049"));
+            Assert.AreEqual("22", controller.GatherSetting("I5049"), "About 10 ms.");
             Assert.AreEqual("$1F", controller.GatherSetting("I5050"));
             Assert.AreEqual(BufferWords, controller.GatherBufferWords);
             Assert.AreEqual(64, controller.Size, "The buffer takes what the controller has free.");
@@ -155,27 +141,13 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void Begin_WhenTheRunIsTooLongForOneBuffer_GathersAtTheLongestPeriod()
-        {
-            FakePmacService service = new FakePmacService { IsConnected = true };
-            FakePmacController controller = new FakePmacController(service);
-            PmacGatherRun run = new PmacGatherRun();
-
-            Assert.IsNull(run.Begin(service, 600000.0));
-
-            Assert.AreEqual("225", controller.GatherSetting("I5049"));
-            Assert.AreEqual(BufferWords, controller.GatherBufferWords);
-            Assert.IsTrue(controller.IsGathering);
-        }
-
-        [TestMethod]
         public void Begin_WhenTheFreeMemoryCannotHoldAFewSamples_RefusesWithoutTouchingTheController()
         {
             FakePmacService service = new FakePmacService { IsConnected = true };
             FakePmacController controller = new FakePmacController(service) { FreeWords = 100 };
             PmacGatherRun run = new PmacGatherRun();
 
-            string failure = run.Begin(service, 700.0);
+            string failure = run.Begin(service);
 
             StringAssert.Contains(failure, "GATHER");
             Assert.AreEqual(0, controller.GatherBufferWords);
@@ -190,7 +162,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacController controller = new FakePmacController(service);
             MotionPlan plan = LinePlan();
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 700.0));
+            Assert.IsNull(run.Begin(service));
             int period = Period(controller);
             for (int i = 0; i < 6; i++)
             {
@@ -244,7 +216,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             };
             MotionPlan plan = LinePlan();
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 700.0));
+            Assert.IsNull(run.Begin(service));
             controller.AddGatheredSample(1, 0, 1, 0);
 
             string left;
@@ -269,7 +241,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             };
             MotionPlan plan = LinePlan();
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 700.0));
+            Assert.IsNull(run.Begin(service));
             AddSamples(controller, 100);
 
             string left;
@@ -291,12 +263,12 @@ namespace UpperComputer.Tests.Services.PathPlanning
         {
             FakePmacService service = new FakePmacService { IsConnected = true };
             FakePmacController controller = new FakePmacController(service);
-            service.RejectedCommands.Add("I5049=2");
+            service.RejectedCommands.Add("I5005=$800000");
             PmacGatherRun run = new PmacGatherRun();
 
-            string failure = run.Begin(service, 700.0);
+            string failure = run.Begin(service);
 
-            StringAssert.Contains(failure, "I5049");
+            StringAssert.Contains(failure, "I5005");
             Assert.IsFalse(controller.IsGathering);
             Assert.IsNull(run.Abandon(service, true));
             CollectionAssert.AreEqual(SettingsAsFound, RestoredSettings(controller));
@@ -310,7 +282,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             service.RejectedCommands.Add("DEFINE GATHER " + BufferWords.ToString(CultureInfo.InvariantCulture));
             PmacGatherRun run = new PmacGatherRun();
 
-            string failure = run.Begin(service, 700.0);
+            string failure = run.Begin(service);
 
             StringAssert.Contains(failure, "DEFINE GATHER " + BufferWords.ToString(CultureInfo.InvariantCulture));
             Assert.AreEqual(0, controller.GatherBufferWords);
@@ -326,7 +298,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             service.RejectedCommands.Add("RHX:$000000,1");
             PmacGatherRun run = new PmacGatherRun();
 
-            string failure = run.Begin(service, 700.0);
+            string failure = run.Begin(service);
 
             StringAssert.Contains(failure, "伺服计数器");
             Assert.IsFalse(controller.IsGathering, "Without the counter there are no times to give the samples.");
@@ -341,7 +313,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacService service = new FakePmacService { IsConnected = true };
             FakePmacController controller = new FakePmacController(service);
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 700.0));
+            Assert.IsNull(run.Begin(service));
 
             string left = run.Abandon(service, false);
 
@@ -359,7 +331,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacController controller = new FakePmacController(service);
             MotionPlan plan = LinePlan();
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 700.0));
+            Assert.IsNull(run.Begin(service));
             AddSamples(controller, 53);
             int before = service.SentCommands.Count;
 
@@ -388,7 +360,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacService service = new FakePmacService { IsConnected = true };
             FakePmacController controller = new FakePmacController(service);
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 700.0));
+            Assert.IsNull(run.Begin(service));
             AddSamples(controller, 120);
 
             run.Poll(service);
@@ -408,7 +380,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacController controller = new FakePmacController(service) { FreeWords = SmallFreeWords };
             MotionPlan plan = LinePlan();
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 5000.0));
+            Assert.IsNull(run.Begin(service));
             double periodMs = Period(controller) * ServoMs;
 
             // 58 samples fill the buffer; three pages of them are read; then three samples are written
@@ -448,7 +420,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             FakePmacController controller = new FakePmacController(service);
             MotionPlan plan = LinePlan();
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 600000.0));
+            Assert.IsNull(run.Begin(service));
 
             // Three pages are read. Then 1500 samples come in before anything is read again, more than the
             // 1244 the buffer holds: the pointer writes over the rest of what was not read, and over itself.
@@ -483,7 +455,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             };
             MotionPlan plan = LinePlan();
             PmacGatherRun run = new PmacGatherRun();
-            Assert.IsNull(run.Begin(service, 700.0));
+            Assert.IsNull(run.Begin(service));
             AddSamples(controller, 30);
 
             run.Poll(service);
