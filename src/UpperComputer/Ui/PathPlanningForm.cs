@@ -1211,16 +1211,6 @@ namespace UpperComputer.Ui
                     _lblStrategyParam.Text = "段时 TM(ms):";
                     ConfigureNumeric(_numStrategyParam, 5m, 500m, 20m, 1, 5m);
                 }
-                else if (string.Equals(stratId, "self-time-division", StringComparison.OrdinalIgnoreCase))
-                {
-                    _lblStrategyParam.Text = "周期 dt(ms):";
-                    ConfigureNumeric(_numStrategyParam, 1m, 50m, 10m, 1, 2m);
-                }
-                else if (string.Equals(stratId, "self-point-by-point", StringComparison.OrdinalIgnoreCase))
-                {
-                    _lblStrategyParam.Text = "脉冲步长(mm):";
-                    ConfigureNumeric(_numStrategyParam, 0.01m, 2.0m, 0.10m, 2, 0.05m);
-                }
                 else
                 {
                     hasParam = false;
@@ -1371,14 +1361,6 @@ namespace UpperComputer.Ui
             else if (string.Equals(stratId, "pmac-spline1", StringComparison.OrdinalIgnoreCase))
             {
                 opt.SplineSegmentTimeMs = paramVal;
-            }
-            else if (string.Equals(stratId, "self-time-division", StringComparison.OrdinalIgnoreCase))
-            {
-                opt.SelfInterpCycleMs = paramVal;
-            }
-            else if (string.Equals(stratId, "self-point-by-point", StringComparison.OrdinalIgnoreCase))
-            {
-                opt.PulseStepMm = paramVal;
             }
 
             return opt;

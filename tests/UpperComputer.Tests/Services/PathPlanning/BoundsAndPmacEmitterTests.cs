@@ -71,7 +71,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
         public void PmacProgramEmitter_AllStrategiesOnAllRealSamples_PassStrictValidatorAndAsciiChecks()
         {
             string[] sampleFiles = { "sample.dxf", "blocks.dxf", "sample.dwg", "demo.ucg" };
-            string[] strategyIds = { "pmac-linear-circle", "pmac-pvt", "pmac-spline1", "self-time-division", "self-point-by-point" };
+            string[] strategyIds = { "pmac-linear-circle", "pmac-pvt", "pmac-spline1" };
 
             PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
             PmacProgramEmitter emitter = new PmacProgramEmitter();
@@ -83,11 +83,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
 
                 foreach (string strategyId in strategyIds)
                 {
-                    PathPlanningOptions opt = new PathPlanningOptions
-                    {
-                        StrategyId = strategyId,
-                        PulseStepMm = file == "sample.dwg" ? 0.5 : 0.25
-                    };
+                    PathPlanningOptions opt = new PathPlanningOptions { StrategyId = strategyId };
                     MotionPlan plan = pipeline.Plan(shapes, Bounds, opt);
                     Assert.IsTrue(plan.Validation.IsValid, file + " / " + strategyId + " should fit inside default soft limits.");
 
@@ -133,74 +129,6 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void PmacProgramEmitter_TimeDivision_TaNeverExceedsTheCycleAndLeavesBlendingEnabled()
-        {
-            List<GeoShape> shapes = new List<GeoShape>
-            {
-                new CircleShape { Center = new GeoPoint(50, 50), Radius = 20 }
-            };
-
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            PathPlanningOptions opt = new PathPlanningOptions
-            {
-                StrategyId = "self-time-division",
-                SelfInterpCycleMs = 10.0,
-                AccelTimeMs = 100,
-                SCurveTimeMs = 50
-            };
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, opt);
-            ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, opt.Emit);
-
-            Assert.IsTrue(emit.Success, string.Join("; ", emit.Errors));
-            Assert.IsFalse(plan.RequiresBlendDisable);
-            Assert.Contains("TA 10", emit.ProgramText);
-            Assert.Contains("TS 5", emit.ProgramText);
-            Assert.Contains("I5192=0", emit.ProgramText);
-            Assert.DoesNotContain("I5192=1", emit.ProgramText);
-            Assert.IsEmpty(PmacProgramValidator.Validate(emit.ProgramText, opt.Emit));
-        }
-
-        [TestMethod]
-        public void PmacProgramEmitter_PointByPoint_DisablesBlendingBeforeTheRunAndRestoresItAtTheEnd()
-        {
-            List<GeoShape> shapes = new List<GeoShape>
-            {
-                new CircleShape { Center = new GeoPoint(50, 50), Radius = 12 }
-            };
-
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            PathPlanningOptions opt = new PathPlanningOptions
-            {
-                StrategyId = "self-point-by-point",
-                PulseStepMm = 0.1,
-                AccelTimeMs = 100,
-                SCurveTimeMs = 50
-            };
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, opt);
-            ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, opt.Emit);
-
-            Assert.IsTrue(emit.Success, string.Join("; ", emit.Errors));
-            string[] lines = emit.ProgramText.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(l => l.Trim())
-                .ToArray();
-            int openProg = Array.FindIndex(lines, l => l.StartsWith("OPEN PROG", StringComparison.OrdinalIgnoreCase));
-            int close = Array.FindLastIndex(lines, l => l.Equals("CLOSE", StringComparison.OrdinalIgnoreCase));
-            int enable = Array.FindIndex(lines, l => l == "I5192=1");
-            int restore = Array.FindLastIndex(lines, l => l == "I5192=0");
-
-            // TA 5 / TS 2: an exact-stop 10 ms block needs 2*TA <= TM (User Manual p.276).
-            Assert.Contains("TA 5", emit.ProgramText);
-            Assert.Contains("TS 2", emit.ProgramText);
-            // SRM, Isx92: the setting is only acted on when R or S starts the program, so it has to be in the
-            // setup that is entered before the run, not in the program itself.
-            Assert.IsTrue(enable >= 0 && enable < openProg, "Blend disable must be set by the setup, before the program opens.");
-            Assert.AreEqual(1, lines.Count(l => l == "I5192=1"), "The program body must not set it again.");
-            Assert.IsTrue(restore > openProg && restore < close, "Blending must be restored at the end of the program.");
-            Assert.AreEqual("DWELL 0", lines[restore - 1]);
-            Assert.IsEmpty(PmacProgramValidator.Validate(emit.ProgramText, opt.Emit));
-        }
-
-        [TestMethod]
         public void PmacProgramEmitter_BlendSetting_AddressesTheCoordinateSystemNotMotor1()
         {
             // SRM, I-variable map: system 1's I-variables are I5100-I5199, so its blend disable (Isx92) is I5192.
@@ -211,9 +139,9 @@ namespace UpperComputer.Tests.Services.PathPlanning
             };
             PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
 
-            foreach (string strategyId in new[] { "pmac-linear-circle", "self-point-by-point" })
+            foreach (string strategyId in new[] { "pmac-linear-circle", "pmac-pvt", "pmac-spline1" })
             {
-                PathPlanningOptions opt = new PathPlanningOptions { StrategyId = strategyId, PulseStepMm = 0.25 };
+                PathPlanningOptions opt = new PathPlanningOptions { StrategyId = strategyId };
                 MotionPlan plan = pipeline.Plan(shapes, Bounds, opt);
                 ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, opt.Emit);
 
@@ -221,7 +149,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
                 Assert.IsEmpty(
                     emit.ProgramText.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("I192", StringComparison.Ordinal)).ToList(),
                     strategyId + " must not write motor 1's Ixx92.");
-                Assert.Contains(plan.RequiresBlendDisable ? "I5192=1" : "I5192=0", emit.ProgramText);
+                Assert.Contains("I5192=0", emit.ProgramText);
             }
         }
 
@@ -245,44 +173,6 @@ namespace UpperComputer.Tests.Services.PathPlanning
                 Assert.IsTrue(emit.Success, pair.Value + ": " + string.Join("; ", emit.Errors));
                 Assert.Contains(pair.Value, emit.ProgramText);
             }
-        }
-
-        [TestMethod]
-        public void PmacProgramEmitter_StrategyNeedingExactStops_IsRefusedWithoutTheSetupHeader()
-        {
-            // Nothing that runs before the program starts would be left to disable blending.
-            List<GeoShape> shapes = new List<GeoShape>
-            {
-                new CircleShape { Center = new GeoPoint(50, 50), Radius = 12 }
-            };
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions { StrategyId = "self-point-by-point", PulseStepMm = 0.25 });
-
-            ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, new PmacEmitOptions { EmitSetupHeader = false });
-
-            Assert.IsFalse(emit.Success);
-            Assert.IsNull(emit.ProgramText);
-            Assert.IsTrue(emit.Errors.Any(e => e.Contains("Isx92")), string.Join("; ", emit.Errors));
-        }
-
-        [TestMethod]
-        public void PmacProgramValidator_RejectsLinearTmShorterThanAccelerationTime()
-        {
-            Func<string, string> build = ta => string.Join("\r\n", new[]
-            {
-                "CLOSE", "&1", "UNDEFINE ALL", "#1->1000X", "#2->1000Y", "I42=0", "I5190=1000", "I5113=10", "I5192=0",
-                "OPEN PROG 10 CLEAR", "ABS", "INC(R)", "FRAX(X,Y)", "NORMAL K-1",
-                "TA " + ta, "TS 50", "F 25",
-                "RAPID", "X 0 Y 0", "DWELL 0",
-                "LINEAR", "TM 10", "X 10 Y 0", "DWELL 0",
-                "CLOSE"
-            });
-
-            IReadOnlyList<string> rejected = PmacProgramValidator.Validate(build("100"), new PmacEmitOptions());
-            Assert.IsNotEmpty(rejected.Where(e => e.Contains("minimum move time")).ToList());
-
-            IReadOnlyList<string> accepted = PmacProgramValidator.Validate(build("10"), new PmacEmitOptions());
-            Assert.IsEmpty(accepted.Where(e => e.Contains("minimum move time")).ToList());
         }
 
         [TestMethod]

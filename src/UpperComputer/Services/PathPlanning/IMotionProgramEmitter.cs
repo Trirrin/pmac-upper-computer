@@ -86,13 +86,6 @@ namespace UpperComputer.Services.PathPlanning
             if (emitOpt.ProgramNumber < 1) emitOpt.ProgramNumber = 1;
             if (emitOpt.CoordinateSystem < 1) emitOpt.CoordinateSystem = 1;
 
-            bool blendDisable = plan.RequiresBlendDisable;
-            if (blendDisable && !emitOpt.EmitSetupHeader)
-            {
-                errors.Add("This strategy stops exactly on every block, which needs move blending disabled (Isx92) before the program starts; emit the setup header (EmitSetupHeader).");
-                return new ProgramEmitResult(false, null, errors);
-            }
-
             PathPlanningOptions planOpt = plan.Options ?? new PathPlanningOptions();
             StageBounds bounds = plan.ActiveBounds ?? StageBounds.DefaultSoftLimits;
 
@@ -148,12 +141,11 @@ namespace UpperComputer.Services.PathPlanning
                 sb.AppendLine();
 
                 // SRM: Isx92 is only acted on when R or S starts a program, so it goes in the setup before the run.
-                // Every program sets it, so an aborted exact-stop run cannot leak the setting into the next one.
+                // Every program sets it, so the run does not depend on what the controller held before.
                 sb.AppendFormat(
                     CultureInfo.InvariantCulture,
-                    "{0}={1}",
-                    CoordinateSystemIVariable(emitOpt.CoordinateSystem, 92),
-                    blendDisable ? 1 : 0);
+                    "{0}=0",
+                    CoordinateSystemIVariable(emitOpt.CoordinateSystem, 92));
                 sb.AppendLine();
             }
 
@@ -165,21 +157,9 @@ namespace UpperComputer.Services.PathPlanning
             sb.AppendLine("FRAX(X,Y)");
             sb.AppendLine("NORMAL K-1");
 
-            // User Manual p.276: the acceleration time is the minimum time for a blended move segment, and twice
-            // that for an exact-stop move. Time-specified micro-segments therefore need TA no longer than their TM.
-            int accelTimeMs = planOpt.AccelTimeMs;
-            int sCurveTimeMs = planOpt.SCurveTimeMs;
-            double? shortestTimedLinearMs = ShortestTimedLinearBlockMs(plan);
-            if (shortestTimedLinearMs.HasValue)
-            {
-                int stopsPerBlock = plan.RequiresBlendDisable ? 2 : 1;
-                accelTimeMs = Math.Min(accelTimeMs, Math.Max(2, (int)Math.Floor(shortestTimedLinearMs.Value / stopsPerBlock)));
-                sCurveTimeMs = Math.Min(sCurveTimeMs, accelTimeMs / 2);
-            }
-
-            sb.AppendFormat(CultureInfo.InvariantCulture, "TA {0}", accelTimeMs);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "TA {0}", planOpt.AccelTimeMs);
             sb.AppendLine();
-            sb.AppendFormat(CultureInfo.InvariantCulture, "TS {0}", sCurveTimeMs);
+            sb.AppendFormat(CultureInfo.InvariantCulture, "TS {0}", planOpt.SCurveTimeMs);
             sb.AppendLine();
             sb.AppendFormat(CultureInfo.InvariantCulture, "F {0}", FormatNum(planOpt.FeedrateMmPerSec));
             sb.AppendLine();
@@ -239,25 +219,12 @@ namespace UpperComputer.Services.PathPlanning
                             activePvtMs = null;
                         }
 
-                        if (lin.MoveTimeMs.HasValue)
+                        if (activeTmMs.HasValue || Math.Abs(activeFeed - lin.FeedrateMmPerSec) > 1e-4)
                         {
-                            double tm = Math.Max(0.1, lin.MoveTimeMs.Value);
-                            if (!activeTmMs.HasValue || Math.Abs(activeTmMs.Value - tm) > 1e-3)
-                            {
-                                sb.AppendFormat(CultureInfo.InvariantCulture, "TM {0}", FormatTime(tm));
-                                sb.AppendLine();
-                                activeTmMs = tm;
-                            }
-                        }
-                        else
-                        {
-                            if (activeTmMs.HasValue || Math.Abs(activeFeed - lin.FeedrateMmPerSec) > 1e-4)
-                            {
-                                sb.AppendFormat(CultureInfo.InvariantCulture, "F {0}", FormatNum(lin.FeedrateMmPerSec));
-                                sb.AppendLine();
-                                activeFeed = lin.FeedrateMmPerSec;
-                                activeTmMs = null;
-                            }
+                            sb.AppendFormat(CultureInfo.InvariantCulture, "F {0}", FormatNum(lin.FeedrateMmPerSec));
+                            sb.AppendLine();
+                            activeFeed = lin.FeedrateMmPerSec;
+                            activeTmMs = null;
                         }
 
                         sb.AppendFormat(
@@ -359,16 +326,6 @@ namespace UpperComputer.Services.PathPlanning
                 sb.AppendLine("DWELL 0");
             }
 
-            if (blendDisable)
-            {
-                // A run that reaches the end leaves blending on for whatever runs next.
-                sb.AppendFormat(
-                    CultureInfo.InvariantCulture,
-                    "{0}=0",
-                    CoordinateSystemIVariable(emitOpt.CoordinateSystem, 92));
-                sb.AppendLine();
-            }
-
             if (emitOpt.ReturnToOriginAtEnd && bounds.Contains(0.0, 0.0))
             {
                 sb.AppendLine("RAPID");
@@ -407,25 +364,6 @@ namespace UpperComputer.Services.PathPlanning
                 coordinateSystem <= 9 ? "I5{0}{1:00}" : "I6{0}{1:00}",
                 coordinateSystem <= 9 ? coordinateSystem : coordinateSystem - 10,
                 number);
-        }
-
-        private static double? ShortestTimedLinearBlockMs(MotionPlan plan)
-        {
-            double? shortest = null;
-            for (int i = 0; i < plan.Blocks.Count; i++)
-            {
-                LinearBlock linear = plan.Blocks[i] as LinearBlock;
-                if (linear == null || !linear.MoveTimeMs.HasValue)
-                {
-                    continue;
-                }
-                double tm = linear.MoveTimeMs.Value;
-                if (tm > 0.0 && (!shortest.HasValue || tm < shortest.Value))
-                {
-                    shortest = tm;
-                }
-            }
-            return shortest;
         }
 
         private static string AsciiWarningText(string code)
@@ -517,7 +455,6 @@ namespace UpperComputer.Services.PathPlanning
             bool hasAxis1Scale = false;
             bool hasAxis2Scale = false;
             double? i5113Value = null;
-            double? headerTaMs = null;
             bool usesCircle = false;
             bool hasTimingBeforeCut = false;
             bool inCuttingMode = false;
@@ -591,14 +528,6 @@ namespace UpperComputer.Services.PathPlanning
                 {
                     hasTimingBeforeCut = true;
                 }
-                else if (raw.StartsWith("TA ", StringComparison.OrdinalIgnoreCase))
-                {
-                    double ta;
-                    if (double.TryParse(raw.Substring(3).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out ta))
-                    {
-                        headerTaMs = ta;
-                    }
-                }
                 else if (raw.StartsWith("TM ", StringComparison.OrdinalIgnoreCase))
                 {
                     hasTimingBeforeCut = true;
@@ -608,12 +537,6 @@ namespace UpperComputer.Services.PathPlanning
                         if (inSplineMode && (tm <= 0.0 || tm > 4096.0))
                         {
                             errors.Add("SPLINE1 TM out of (0, 4096] ms at line " + (idx + 1) + ".");
-                        }
-                        if (inCuttingMode && !inSplineMode && !inPvtMode && headerTaMs.HasValue && tm < headerTaMs.Value)
-                        {
-                            // User Manual p.276: a time-specified segment shorter than the acceleration time is
-                            // executed in acceleration time, so the programmed timing would silently be ignored.
-                            errors.Add("LINEAR TM shorter than TA at line " + (idx + 1) + " (minimum move time rule).");
                         }
                     }
                 }

@@ -56,7 +56,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
 
             string summaryCsv = TrajectoryCsvExporter.BuildComparisonCsv(rows);
             Assert.StartsWith("strategy_id,display_name,block_count,duration_sec,max_error_mm,rms_error_mm,p95_error_mm,peak_speed_mm_s,within_bounds,can_export", summaryCsv);
-            Assert.AreEqual(6, summaryCsv.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Length);
+            Assert.AreEqual(4, summaryCsv.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Length);
         }
 
         [TestMethod]

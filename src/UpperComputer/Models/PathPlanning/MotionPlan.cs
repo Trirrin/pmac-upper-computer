@@ -85,9 +85,6 @@ namespace UpperComputer.Models.PathPlanning
         public PlanStatistics Statistics { get; }
         public IReadOnlyList<PlanDiagnostic> Diagnostics { get; }
 
-        /// <summary>Blocks must run as exact-stop moves on PMAC, so the program disables move blending.</summary>
-        public bool RequiresBlendDisable { get; }
-
         public bool HasErrors
         {
             get
@@ -120,13 +117,11 @@ namespace UpperComputer.Models.PathPlanning
             BoundsValidationReport validation,
             TrajectoryComparisonReport accuracy,
             PlanStatistics statistics,
-            IReadOnlyList<PlanDiagnostic> diagnostics,
-            bool requiresBlendDisable = false)
+            IReadOnlyList<PlanDiagnostic> diagnostics)
         {
             StrategyId = strategyId ?? string.Empty;
             StrategyDisplayName = strategyDisplayName ?? string.Empty;
             SequencerId = sequencerId ?? string.Empty;
-            RequiresBlendDisable = requiresBlendDisable;
             Options = options;
             ActiveBounds = activeBounds;
             Transform = transform;

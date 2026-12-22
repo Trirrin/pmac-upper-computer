@@ -40,8 +40,6 @@ namespace UpperComputer.Models.PathPlanning
         public double MaxChordErrorMm { get; set; } = 0.02;
         public double SplineSegmentTimeMs { get; set; } = 20.0;
         public bool EnableSplinePreCompensation { get; set; }
-        public double SelfInterpCycleMs { get; set; } = 10.0;
-        public double PulseStepMm { get; set; } = 0.1;
         public double SimulationSampleIntervalMs { get; set; } = 5.0;
         public PmacEmitOptions Emit { get; set; } = new PmacEmitOptions();
 
@@ -64,8 +62,6 @@ namespace UpperComputer.Models.PathPlanning
                 MaxChordErrorMm = MaxChordErrorMm,
                 SplineSegmentTimeMs = SplineSegmentTimeMs,
                 EnableSplinePreCompensation = EnableSplinePreCompensation,
-                SelfInterpCycleMs = SelfInterpCycleMs,
-                PulseStepMm = PulseStepMm,
                 SimulationSampleIntervalMs = SimulationSampleIntervalMs,
                 Emit = Emit != null ? Emit.Clone() : new PmacEmitOptions()
             };
@@ -88,8 +84,6 @@ namespace UpperComputer.Models.PathPlanning
             copy.CornerExactStopAngleDeg = Clamp(copy.CornerExactStopAngleDeg, 0.0, 180.0);
             copy.MaxChordErrorMm = Clamp(copy.MaxChordErrorMm, 0.001, 1.0);
             copy.SplineSegmentTimeMs = Clamp(copy.SplineSegmentTimeMs, 5.0, 500.0);
-            copy.SelfInterpCycleMs = Clamp(copy.SelfInterpCycleMs, 1.0, 50.0);
-            copy.PulseStepMm = Clamp(copy.PulseStepMm, 0.01, 2.0);
             copy.SimulationSampleIntervalMs = Clamp(copy.SimulationSampleIntervalMs, 1.0, 50.0);
             copy.Mapping.MarginMm = Math.Max(0.0, copy.Mapping.MarginMm);
             if (copy.Mapping.Scale <= 0.0 || double.IsNaN(copy.Mapping.Scale) || double.IsInfinity(copy.Mapping.Scale))

@@ -143,87 +143,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void TimeDivision_CircleAccuracy_MatchesTheoreticalChordErrorBound()
-        {
-            double radius = 25.0;
-            double feed = 25.0;
-            double cycleMs = 40.0;
-
-            List<GeoShape> shapes = new List<GeoShape>
-            {
-                new CircleShape { Center = new GeoPoint(40, 40), Radius = radius }
-            };
-
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions
-            {
-                StrategyId = "self-time-division",
-                FeedrateMmPerSec = feed,
-                SelfInterpCycleMs = cycleMs,
-                SimulationSampleIntervalMs = 5.0
-            });
-
-            List<LinearBlock> linearBlocks = plan.Blocks.OfType<LinearBlock>().ToList();
-            Assert.IsNotEmpty(linearBlocks);
-            Assert.IsTrue(linearBlocks.All(b => b.MoveTimeMs.HasValue && b.MoveTimeMs.Value > 0.0));
-            Assert.IsTrue(linearBlocks.All(b => b.MoveTimeMs.Value == cycleMs), "Every time-division block is exactly one interpolation cycle, including the remainder step.");
-
-            double maxStepLen = feed * (cycleMs / 1000.0);
-            double theoreticalMaxChordErr = radius - Math.Sqrt(radius * radius - (maxStepLen * 0.5) * (maxStepLen * 0.5));
-            Assert.IsLessThanOrEqualTo(theoreticalMaxChordErr + 1e-4, plan.Accuracy.MaxErrorMm);
-            Assert.IsGreaterThan(0.0, plan.Accuracy.MaxErrorMm);
-        }
-
-        [TestMethod]
-        public void PointByPoint_LineAndFullCircle_ReachEndpointsWithinPulseStepTolerance()
-        {
-            double step = 0.25;
-            List<GeoShape> shapes = new List<GeoShape>
-            {
-                new LineShape { Start = new GeoPoint(0, 0), End = new GeoPoint(23.3, 17.7) },
-                new CircleShape { Center = new GeoPoint(60, 40), Radius = 12.0 }
-            };
-
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions
-            {
-                StrategyId = "self-point-by-point",
-                PulseStepMm = step
-            });
-
-            Assert.IsFalse(plan.HasErrors);
-            Assert.IsLessThanOrEqualTo(step + 1e-4, plan.Accuracy.MaxErrorMm, "Point-by-point contour error must stay <= PulseStepMm.");
-            Assert.IsGreaterThan(step * 0.2, plan.Accuracy.MaxErrorMm, "Staircase quantization error should be measurable.");
-        }
-
-        [TestMethod]
-        public void PointByPoint_EveryPulseBlockGetsAtLeastTheSafeMinimumBlockTime()
-        {
-            List<GeoShape> shapes = new List<GeoShape>
-            {
-                new CircleShape { Center = new GeoPoint(50, 50), Radius = 12.0 }
-            };
-
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions
-            {
-                StrategyId = "self-point-by-point",
-                PulseStepMm = 0.1,
-                FeedrateMmPerSec = 25.0
-            });
-
-            List<LinearBlock> steps = plan.Blocks.OfType<LinearBlock>().ToList();
-            Assert.IsNotEmpty(steps);
-            Assert.IsTrue(steps.All(b => b.MoveTimeMs.HasValue), "Pulse steps must be TM-timed so PMAC cannot stretch or shrink them via TA or F.");
-            Assert.IsGreaterThanOrEqualTo(TrajectoryKinematics.MinimumSafeBlockMs, steps.Min(b => b.MoveTimeMs.Value));
-            Assert.IsTrue(plan.RequiresBlendDisable, "Staircase steps need PMAC move blending disabled.");
-            double stepSec = steps.Sum(b => b.MoveTimeMs.Value) / 1000.0;
-            double initialRapidSec = plan.SimulatedTrajectory.Where(s => s.IsRapid).Max(s => s.TimeMs) / 1000.0;
-            Assert.AreEqual(stepSec + initialRapidSec, plan.Statistics.EstimatedDurationSec, 1e-6);
-        }
-
-        [TestMethod]
-        public void TimeDivision_ShortCycle_RecordsWarningAndEmbedsAsciiCommentWithoutBlockingExport()
+        public void PmacSpline1_ShortSegmentTime_RecordsWarningAndEmbedsAsciiCommentWithoutBlockingExport()
         {
             List<GeoShape> shapes = new List<GeoShape>
             {
@@ -231,10 +151,10 @@ namespace UpperComputer.Tests.Services.PathPlanning
             };
 
             PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            PathPlanningOptions opt = new PathPlanningOptions { StrategyId = "self-time-division", SelfInterpCycleMs = 4.0 };
+            PathPlanningOptions opt = new PathPlanningOptions { StrategyId = "pmac-spline1", SplineSegmentTimeMs = 5.0 };
             MotionPlan plan = pipeline.Plan(shapes, Bounds, opt);
 
-            Assert.IsFalse(plan.HasErrors, "A short cycle is a hardware risk warning, not a planning error.");
+            Assert.IsFalse(plan.HasErrors, "A short segment time is a hardware risk warning, not a planning error.");
             Assert.IsTrue(plan.Diagnostics.Any(d => d.Code == "SHORT_BLOCK_TIME" && d.Severity == DiagnosticSeverity.Warning));
 
             ProgramEmitResult emit = new PmacProgramEmitter().Emit(plan, opt.Emit);
@@ -263,48 +183,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void PointByPoint_CoarseStepOnSmallCircle_KeepsErrorWithinPulseStep()
-        {
-            const double step = 1.0;
-            List<GeoShape> shapes = new List<GeoShape>
-            {
-                new CircleShape { Center = new GeoPoint(50, 50), Radius = 10.0 }
-            };
-
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions
-            {
-                StrategyId = "self-point-by-point",
-                PulseStepMm = step
-            });
-
-            Assert.IsFalse(plan.HasErrors);
-            Assert.IsLessThanOrEqualTo(step + 1e-6, plan.Accuracy.MaxErrorMm, "Even a coarse staircase must stay within one pulse step of the arc.");
-        }
-
-        [TestMethod]
-        public void PointByPoint_ExceedingStepLimit_RecordsErrorDiagnosticCleanly()
-        {
-            // 20 squares of 100 mm sides = 8000 mm, i.e. 800,000 pulse steps at 0.01 mm: over MaxPulseSteps.
-            List<GeoShape> shapes = new List<GeoShape>();
-            for (int i = 0; i < 20; i++)
-            {
-                shapes.Add(new RectangleShape { Corner1 = new GeoPoint(0, 0), Corner2 = new GeoPoint(100, 100) });
-            }
-
-            PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
-            MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions
-            {
-                StrategyId = "self-point-by-point",
-                PulseStepMm = 0.01
-            });
-
-            Assert.IsTrue(plan.HasErrors);
-            Assert.IsTrue(plan.Diagnostics.Any(d => d.Code == "PULSE_STEP_LIMIT_EXCEEDED"));
-        }
-
-        [TestMethod]
-        public void CompareStrategies_EvaluatesAllFiveBuiltInStrategiesOnIdenticalContours()
+        public void CompareStrategies_EvaluatesEveryBuiltInStrategyOnIdenticalContours()
         {
             List<GeoShape> shapes = new List<GeoShape>
             {
@@ -315,7 +194,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             PathPlanningPipeline pipeline = PathPlanningPipeline.CreateDefault();
             IReadOnlyList<StrategyComparisonRow> rows = pipeline.CompareStrategies(shapes, Bounds, new PathPlanningOptions());
 
-            Assert.HasCount(5, rows);
+            Assert.HasCount(3, rows);
             foreach (StrategyComparisonRow row in rows)
             {
                 Assert.IsTrue(row.IsWithinBounds, row.StrategyId + " should stay within stage bounds.");

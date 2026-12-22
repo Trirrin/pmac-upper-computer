@@ -119,8 +119,8 @@ namespace UpperComputer.Tests.Ui
                 Assert.Contains("#1->1000X", form.CodeTextBox.Text);
 
                 form.RunStrategyComparison();
-                Assert.HasCount(5, form.ComparisonRows);
-                Assert.AreEqual(5, form.ComparisonGrid.Rows.Count);
+                Assert.HasCount(3, form.ComparisonRows);
+                Assert.AreEqual(3, form.ComparisonGrid.Rows.Count);
 
                 // Switch to SPLINE1 (index 2) and toggle 5-point pre-compensation.
                 form.StrategyCombo.SelectedIndex = 2;
@@ -205,14 +205,14 @@ namespace UpperComputer.Tests.Ui
                 Assert.Contains("7-bit ASCII 校验通过", form.CodeStatusLabel.Text);
                 Assert.Contains("I5192=0", form.CodeTextBox.Text);
 
-                // Time-division with a 4 ms cycle: a hardware risk warning, shown but not blocking export.
-                form.StrategyCombo.SelectedIndex = 3;
-                form.StrategyParamInput.Value = 4m;
+                // SPLINE1 with a 5 ms segment time: a hardware risk warning, shown but not blocking export.
+                form.StrategyCombo.SelectedIndex = 2;
+                form.StrategyParamInput.Value = 5m;
                 Assert.IsTrue(form.CurrentPlan.Diagnostics.Any(d => d.Code == "SHORT_BLOCK_TIME" && d.Severity == DiagnosticSeverity.Warning));
                 Assert.Contains("警告 1 条", form.CodeStatusLabel.Text);
                 Assert.Contains("; WARNING [SHORT_BLOCK_TIME]:", form.CodeTextBox.Text);
                 Assert.IsTrue(form.ExportPmcButton.Enabled);
-                Assert.Contains("TA 4", form.CodeTextBox.Text);
+                Assert.Contains("TM 5", form.CodeTextBox.Text);
             }
         }
 

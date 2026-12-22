@@ -50,8 +50,6 @@ namespace UpperComputer.Services.PathPlanning
             strategies.Register(new PmacLinearCircleStrategy());
             strategies.Register(new PmacPvtStrategy());
             strategies.Register(new PmacSplineStrategy());
-            strategies.Register(new TimeDivisionStrategy());
-            strategies.Register(new PointByPointStrategy());
 
             return new PathPlanningPipeline(
                 new WorkspaceMapper(),
@@ -249,8 +247,7 @@ namespace UpperComputer.Services.PathPlanning
                 validation,
                 accuracy,
                 stats,
-                diagnostics,
-                strategy.Capabilities.RequiresBlendDisable);
+                diagnostics);
         }
     }
 }

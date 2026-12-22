@@ -64,21 +64,16 @@ namespace UpperComputer.Models.PathPlanning
 
         public double FeedrateMmPerSec { get; }
 
-        /// <summary>When specified, emitter uses TM mode (time-division / step-timed linear move) instead of F mode.</summary>
-        public double? MoveTimeMs { get; }
-
         public override double PathLengthMm { get { return _lengthMm; } }
 
         public LinearBlock(
             int contourIndex,
             GeoPoint start,
             GeoPoint end,
-            double feedrateMmPerSec,
-            double? moveTimeMs = null)
+            double feedrateMmPerSec)
             : base(MotionBlockKind.Linear, contourIndex, start, end)
         {
             FeedrateMmPerSec = feedrateMmPerSec;
-            MoveTimeMs = moveTimeMs;
             _lengthMm = PathPrimitive.Distance(start, end);
         }
     }

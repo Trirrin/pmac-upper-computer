@@ -130,8 +130,6 @@
     <Compile Include="Services\PathPlanning\Strategies\PmacLinearCircleStrategy.cs" />
     <Compile Include="Services\PathPlanning\Strategies\PmacPvtStrategy.cs" />
     <Compile Include="Services\PathPlanning\Strategies\PmacSplineStrategy.cs" />
-    <Compile Include="Services\PathPlanning\Strategies\TimeDivisionStrategy.cs" />
-    <Compile Include="Services\PathPlanning\Strategies\PointByPointStrategy.cs" />
     <Compile Include="Services\PathPlanning\PathBoundsValidator.cs" />
     <Compile Include="Services\PathPlanning\ITrajectoryComparer.cs" />
     <Compile Include="Services\PathPlanning\IMotionProgramEmitter.cs" />
