@@ -21,6 +21,7 @@ namespace UpperComputer.Ui
         private static readonly Font TagFont = new Font("微软雅黑", 8.5f);
         private static readonly Font BadgeFont = new Font("Consolas", 7.5f);
         private static readonly Color ErrorRed = Color.FromArgb(175, 45, 45);
+        private static readonly Color TravelledGreen = Color.FromArgb(45, 125, 50);
 
         private StageBounds _softLimits = StageBounds.DefaultSoftLimits;
         private StageBounds _hardLimits = StageBounds.MeasuredHardLimits;
@@ -265,7 +266,8 @@ namespace UpperComputer.Ui
             using (Pen compPen = new Pen(Color.FromArgb(115, 115, 115), 1.3f))
             {
                 compPen.DashStyle = DashStyle.Dash;
-                DrawSamplePolyline(g, layout, comparisonPlan.SimulatedTrajectory, compPen, null);
+                IReadOnlyList<TrajectorySample> samples = comparisonPlan.SimulatedTrajectory;
+                DrawSamplePolyline(g, layout, samples, 0, samples.Count, compPen, null);
             }
         }
 
@@ -298,11 +300,22 @@ namespace UpperComputer.Ui
         private void DrawPrimaryPath(Graphics g, StageMapLayout layout, MotionPlan plan)
         {
             using (Pen cutPen = new Pen(Color.FromArgb(30, 30, 30), 1.6f))
+            using (Pen travelledPen = new Pen(TravelledGreen, 1.6f))
             using (Pen errPen = new Pen(ErrorRed, 1.8f))
             {
-                if (plan.SimulatedTrajectory.Count > 1)
+                IReadOnlyList<TrajectorySample> samples = plan.SimulatedTrajectory;
+                if (samples.Count > 1)
                 {
-                    DrawSamplePolyline(g, layout, plan.SimulatedTrajectory, cutPen, errPen);
+                    // Both stretches share the tool's sample; the marker covers the seam there.
+                    int travelled = TravelledCount(samples);
+                    if (travelled > 0)
+                    {
+                        DrawSamplePolyline(g, layout, samples, 0, travelled, travelledPen, errPen);
+                    }
+                    if (travelled < samples.Count)
+                    {
+                        DrawSamplePolyline(g, layout, samples, Math.Max(0, travelled - 1), samples.Count, cutPen, errPen);
+                    }
                 }
                 else
                 {
@@ -311,10 +324,55 @@ namespace UpperComputer.Ui
             }
         }
 
+        // The part travelled so far, by the playhead or by the axes: each executor reports the time of
+        // the sample it is at.
+        private int TravelledCount(IReadOnlyList<TrajectorySample> samples)
+        {
+            if (_currentSample == null)
+            {
+                return 0;
+            }
+
+            double timeMs = _currentSample.TimeMs;
+            int lo = 0;
+            int hi = samples.Count;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (samples[mid].TimeMs <= timeMs)
+                {
+                    lo = mid + 1;
+                }
+                else
+                {
+                    hi = mid;
+                }
+            }
+            return lo;
+        }
+
+        // Two cutting samples make a line; a stretch on a RAPID move draws nothing.
+        private bool HasTravelledLine(IReadOnlyList<TrajectorySample> samples)
+        {
+            int travelled = TravelledCount(samples);
+            int cutting = 0;
+            for (int i = 0; i < travelled; i++)
+            {
+                if (!samples[i].IsRapid && ++cutting == 2)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // The stride is taken over the whole trajectory, so both stretches of a path keep the same vertices.
         private void DrawSamplePolyline(
             Graphics g,
             StageMapLayout layout,
             IReadOnlyList<TrajectorySample> samples,
+            int first,
+            int end,
             Pen normalPen,
             Pen outOfBoundsPen)
         {
@@ -323,7 +381,7 @@ namespace UpperComputer.Ui
             List<PointF> segmentRun = new List<PointF>(256);
             bool currentOut = false;
 
-            for (int i = 0; i < samples.Count; i += stride)
+            for (int i = first; i < end; i += stride)
             {
                 TrajectorySample s = samples[i];
                 if (s.IsRapid)
@@ -352,9 +410,9 @@ namespace UpperComputer.Ui
                 }
             }
 
-            if (samples.Count > 0 && (samples.Count - 1) % stride != 0)
+            if (end > first && (end - 1 - first) % stride != 0)
             {
-                TrajectorySample last = samples[samples.Count - 1];
+                TrajectorySample last = samples[end - 1];
                 if (!last.IsRapid)
                 {
                     segmentRun.Add(layout.MachineToPixel(last.XMm, last.YMm));
@@ -530,10 +588,13 @@ namespace UpperComputer.Ui
         private void DrawLegend(Graphics g)
         {
             string path = _comparisonPlan != null ? "深实线: 当前路径" : "深实线: 加工路径";
+            string travelled = _plan != null && HasTravelledLine(_plan.SimulatedTrajectory)
+                ? "绿实线: 已走过   "
+                : string.Empty;
             string dashed = _comparisonPlan != null ? "灰虚线: 对比/空移" : "浅虚线: 空移";
             string legend = _measuredTrajectory != null
-                ? path + "   浅灰粗线: 实机轨迹   " + dashed + "   +X 向右, +Y 向下"
-                : path + "   " + dashed + "   +X 向右, +Y 向下";
+                ? path + "   " + travelled + "浅灰粗线: 实机轨迹   " + dashed + "   +X 向右, +Y 向下"
+                : path + "   " + travelled + dashed + "   +X 向右, +Y 向下";
             using (SolidBrush brush = new SolidBrush(Color.FromArgb(120, 120, 120)))
             {
                 SizeF sz = g.MeasureString(legend, TagFont);

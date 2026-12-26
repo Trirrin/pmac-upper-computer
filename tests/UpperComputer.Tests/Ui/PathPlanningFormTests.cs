@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -214,6 +216,92 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsTrue(form.ExportPmcButton.Enabled);
                 Assert.Contains("TM 5", form.CodeTextBox.Text);
             }
+        }
+
+        [TestMethod]
+        public void Viewport_ShowsThePartOfThePathTravelledSoFarInGreen()
+        {
+            FakePmacService pmac = new FakePmacService();
+            List<GeoShape> shapes = new List<GeoShape> { new CircleShape { Center = new GeoPoint(40, 40), Radius = 15 } };
+
+            using (TempDirectory settings = new TempDirectory())
+            using (PathPlanningForm form = new PathPlanningForm(
+                delegate { return shapes; },
+                pmac,
+                machineSettingsPath: settings.GetPath(MachineSettingsStore.FileName)))
+            {
+                form.ShowInTaskbar = false;
+                form.Opacity = 0;
+                form.Show();
+
+                PathViewportControl viewport = form.Viewport;
+                List<TrajectorySample> cutting = form.CurrentPlan.SimulatedTrajectory.Where(s => !s.IsRapid).ToList();
+                TrajectorySample quarter = cutting[cutting.Count / 4];
+                TrajectorySample half = cutting[cutting.Count / 2];
+                TrajectorySample threeQuarters = cutting[cutting.Count * 3 / 4];
+
+                AssertPathColour(viewport, quarter, false, "The plan has just been made.");
+                AssertPathColour(viewport, threeQuarters, false, "The plan has just been made.");
+
+                viewport.CurrentSample = half;
+                AssertPathColour(viewport, quarter, true, "The playhead is half way.");
+                AssertPathColour(viewport, threeQuarters, false, "The playhead is half way.");
+
+                viewport.CurrentSample = form.CurrentPlan.SimulatedTrajectory[0];
+                AssertPathColour(viewport, quarter, false, "The playhead is back at the start.");
+                AssertPathColour(viewport, threeQuarters, false, "The playhead is back at the start.");
+
+                viewport.CurrentSample = cutting[cutting.Count - 1];
+                AssertPathColour(viewport, quarter, true, "The playhead is at the end.");
+                AssertPathColour(viewport, threeQuarters, true, "The playhead is at the end.");
+            }
+        }
+
+        // The sample must be well away from the tool: the marker is drawn over the path there.
+        internal static void AssertPathColour(PathViewportControl viewport, TrajectorySample sample, bool travelled, string because)
+        {
+            StageMapLayout layout = StageMapControl.ComputeLayout(viewport.ClientSize, viewport.SoftLimits, viewport.HardLimits);
+            PointF px = layout.MachineToPixel(sample.XMm, sample.YMm);
+            using (Bitmap bmp = new Bitmap(viewport.Width, viewport.Height))
+            {
+                viewport.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                string where = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "The path at ({0:0.##}, {1:0.##}) mm must be {2}. {3}",
+                    sample.XMm,
+                    sample.YMm,
+                    travelled ? "green" : "dark",
+                    because);
+                Assert.AreEqual(travelled, HasColourNear(bmp, px, IsTravelledGreen), where);
+                Assert.AreEqual(!travelled, HasColourNear(bmp, px, IsPathDark), where);
+            }
+        }
+
+        private static bool HasColourNear(Bitmap bmp, PointF centre, Func<Color, bool> isColour)
+        {
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    int x = (int)Math.Round(centre.X) + dx;
+                    int y = (int)Math.Round(centre.Y) + dy;
+                    if (x >= 0 && y >= 0 && x < bmp.Width && y < bmp.Height && isColour(bmp.GetPixel(x, y)))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool IsTravelledGreen(Color c)
+        {
+            return c.G > c.R + 40 && c.G > c.B + 40;
+        }
+
+        private static bool IsPathDark(Color c)
+        {
+            return c.R < 110 && c.G < 110 && c.B < 110;
         }
 
         internal static void RenderControlToBitmap(Control control)

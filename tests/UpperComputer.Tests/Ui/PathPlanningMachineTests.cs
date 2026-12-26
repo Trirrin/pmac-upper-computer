@@ -377,6 +377,50 @@ namespace UpperComputer.Tests.Ui
         }
 
         [TestMethod]
+        public void Viewport_ShowsInGreenHowFarTheAxesHaveGotAlongThePlan_AndKeepsItWhereTheyStopped()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                PathViewportControl viewport = bench.Form.Viewport;
+                List<TrajectorySample> cutting = bench.Form.CurrentPlan.SimulatedTrajectory.Where(s => !s.IsRapid).ToList();
+                TrajectorySample quarter = cutting[cutting.Count / 4];
+                TrajectorySample threeQuarters = cutting[cutting.Count * 3 / 4];
+
+                bench.Connect();
+                bench.StartProgram();
+                PathPlanningFormTests.AssertPathColour(viewport, quarter, false, "The program has just started.");
+
+                bench.AdvanceTo(cutting[cutting.Count / 2].TimeMs);
+                PathPlanningFormTests.AssertPathColour(viewport, quarter, true, "The axes are half way along the plan.");
+                PathPlanningFormTests.AssertPathColour(viewport, threeQuarters, false, "The axes are half way along the plan.");
+
+                FakeStage.SetMoving(bench.Pmac, false);
+                bench.Form.MachineStopButton.PerformClick();
+                Assert.IsFalse(bench.Form.IsMachineMotionActive, bench.Form.MachineStatusLabel.Text);
+                PathPlanningFormTests.AssertPathColour(viewport, quarter, true, "The program stopped half way.");
+                PathPlanningFormTests.AssertPathColour(viewport, threeQuarters, false, "The program stopped half way.");
+            }
+        }
+
+        [TestMethod]
+        public void Viewport_ShowsTheWholePathInGreenOnceARunHasEnded()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                bench.Connect();
+                bench.StartProgram();
+                bench.RunToTheEnd();
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                Assert.IsTrue(report.Record.CompletedNormally);
+
+                List<TrajectorySample> cutting = bench.Form.CurrentPlan.SimulatedTrajectory.Where(s => !s.IsRapid).ToList();
+                PathPlanningFormTests.AssertPathColour(bench.Form.Viewport, cutting[cutting.Count / 4], true, "The run is over.");
+                PathPlanningFormTests.AssertPathColour(bench.Form.Viewport, cutting[cutting.Count * 3 / 4], true, "The run is over.");
+            }
+        }
+
+        [TestMethod]
         public void StoppingTheProgram_KeepsWhatWasGatheredUpToTheStop()
         {
             using (Workbench bench = new Workbench(message => true))
