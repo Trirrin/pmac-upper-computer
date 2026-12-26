@@ -629,10 +629,10 @@ namespace UpperComputer.Services
         }
 
         /// <summary>
-        /// One poll while the rotary buffer is open. PMAC then keeps position queries as program lines, so
-        /// the run is watched through the status of the coordinate system, the lines the buffer still
-        /// holds, and, when the axes are gathered, the newest sample. True when the buffer is still open;
-        /// false once every line is sent and the buffer is closed, from when the run is watched like any other.
+        /// One poll while the rotary buffer is open. PMAC then refuses #1P #2P, so the run is watched
+        /// through the status of the coordinate system, the lines the buffer still holds, and, when the
+        /// axes are gathered, the newest sample. True when the buffer is still open; false once every line
+        /// is sent and the buffer is closed, from when the run is watched like any other.
         /// </summary>
         private bool PollWhileBufferOpen()
         {

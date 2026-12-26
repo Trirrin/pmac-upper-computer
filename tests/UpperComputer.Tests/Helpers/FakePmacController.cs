@@ -84,6 +84,14 @@ namespace UpperComputer.Tests.Helpers
         private static readonly Regex GatherSettingsQuery = new Regex(@"^I50\d\d( I50\d\d)*$", RegexOptions.IgnoreCase);
         private static readonly Regex GatherSettingWrite = new Regex(@"^(I50\d\d)=(.+)$", RegexOptions.IgnoreCase);
         private static readonly Regex GatherPointerRead = new Regex(@"^RH([XY]):\$0*3120,1$", RegexOptions.IgnoreCase);
+
+        // D:$8B and D:$10B, the actual position of motor 1 and of motor 2, hold counts times I108 * 32 and
+        // are read with RH at any time, a rotary buffer open or not (Clipper, 2026-12-25): twelve
+        // hexadecimal digits for a long, six for its X or Y word, X the more significant.
+        private const int ActualPositionRegister = 0x8B;
+        private const int MotorStride = 0x80;
+        private static readonly Regex PositionRegisterRead = new Regex(
+            @"^RH([XYL]):\$0*(8B|10B),1$", RegexOptions.IgnoreCase);
         private static readonly Regex ServoCounterRead = new Regex(@"^RHX:\$0+,1$", RegexOptions.IgnoreCase);
         private static readonly Regex DefineGather = new Regex(@"^DEFINE GATHER (\d+)$", RegexOptions.IgnoreCase);
         private static readonly Regex ListGather = new Regex(@"^LIST GATHER\b", RegexOptions.IgnoreCase);
@@ -506,6 +514,29 @@ namespace UpperComputer.Tests.Helpers
                 : "000000\r\n";
         }
 
+        // What #1P #2P reports for the motor, times I108 * 32.
+        private string AnswerPositionRegister(char register, int address)
+        {
+            string reported;
+            string[] positions = _service.VariableResponses.TryGetValue("#1P #2P", out reported)
+                ? reported.Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                : new string[0];
+            int motor = (address - ActualPositionRegister) / MotorStride;
+            double counts = 0.0;
+            if (positions.Length > motor)
+            {
+                double.TryParse(positions[motor], NumberStyles.Float, CultureInfo.InvariantCulture, out counts);
+            }
+
+            long word = (long)Math.Round(counts * PositionUnitsPerCount) & 0xFFFFFFFFFFFFL;
+            if (register == 'L')
+            {
+                return word.ToString("X12", CultureInfo.InvariantCulture) + "\r\n";
+            }
+            long half = register == 'X' ? (word >> 24) & 0xFFFFFF : word & 0xFFFFFF;
+            return half.ToString("X6", CultureInfo.InvariantCulture) + "\r\n";
+        }
+
         private bool HasRotaryBelow(int coordinateSystem)
         {
             foreach (int defined in _rotary.Keys)
@@ -824,6 +855,13 @@ namespace UpperComputer.Tests.Helpers
             if (rotaryPointer.Success)
             {
                 return AnswerRotaryPointers(rotaryPointer.Groups[1].Value[0]);
+            }
+            Match positionRegister = PositionRegisterRead.Match(command);
+            if (positionRegister.Success)
+            {
+                return AnswerPositionRegister(
+                    positionRegister.Groups[1].Value.ToUpperInvariant()[0],
+                    Convert.ToInt32(positionRegister.Groups[2].Value, 16));
             }
             Match errorWord = RuntimeErrorWordRead.Match(command);
             if (errorWord.Success)

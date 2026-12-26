@@ -12,6 +12,11 @@ namespace UpperComputer.Services
         private static readonly string[] MotionFlagNames = { "M137", "M237", "M140", "M240" };
         private static readonly string[] RapidSpeedSelectNames = { "I190", "I290" };
 
+        // Actual position of motors 1 and 2 (SRM M162->D:$00008B, M262->D:$00010B): counts times Ixx08 * 32,
+        // answered by RH while a rotary program buffer is open (Clipper, 2026-12-25).
+        private const string ActualPositionX = "RHL:$00008B,1";
+        private const string ActualPositionY = "RHL:$00010B,1";
+
         public static bool IsErrorResponse(string response)
         {
             return response != null
@@ -22,9 +27,15 @@ namespace UpperComputer.Services
         {
             xMm = 0;
             yMm = 0;
-            if (!CanAsk(service))
+            if (service == null || !service.IsConnected)
             {
                 return false;
+            }
+
+            // PMAC refuses #1P #2P while a rotary program buffer is open; the registers behind it are answered.
+            if (PmacRotaryBuffer.IsOpenOnPort)
+            {
+                return TryReadPositionRegisters(service, out xMm, out yMm);
             }
 
             double[] batch;
@@ -46,6 +57,81 @@ namespace UpperComputer.Services
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// What a count is in the position registers of motors 1 and 2: Ixx08 * 32. False when they are not
+        /// two positive numbers.
+        /// </summary>
+        internal static bool TryReadRegisterUnitsPerCount(IPmacService service, out double motor1, out double motor2)
+        {
+            motor1 = 0.0;
+            motor2 = 0.0;
+            if (!CanAsk(service))
+            {
+                return false;
+            }
+
+            string answer;
+            double[] values;
+            if (!service.TrySendCommand("I108 I208", out answer)
+                || !TryParseBatch(answer, 2, out values)
+                || values[0] <= 0.0
+                || values[1] <= 0.0)
+            {
+                return false;
+            }
+            motor1 = values[0] * 32.0;
+            motor2 = values[1] * 32.0;
+            return true;
+        }
+
+        /// <summary>
+        /// The positions from the motors' actual position registers, for while a rotary program buffer is
+        /// open and #1P #2P is refused; the scale is the one <see cref="PmacRotaryBuffer.Open"/> read before.
+        /// </summary>
+        private static bool TryReadPositionRegisters(IPmacService service, out double xMm, out double yMm)
+        {
+            xMm = 0;
+            yMm = 0;
+            double[] unitsPerCount = PmacRotaryBuffer.PositionRegisterUnitsPerCount;
+            string xWord;
+            string yWord;
+            long xUnits;
+            long yUnits;
+            if (unitsPerCount == null
+                || !service.TrySendCommand(ActualPositionX, out xWord)
+                || !service.TrySendCommand(ActualPositionY, out yWord)
+                || !TryRegisterWord(xWord, out xUnits)
+                || !TryRegisterWord(yWord, out yUnits))
+            {
+                return false;
+            }
+            xMm = xUnits / unitsPerCount[0] / StageBounds.CountsPerMm;
+            yMm = yUnits / unitsPerCount[1] / StageBounds.CountsPerMm;
+            return true;
+        }
+
+        /// <summary>A register read with RH: at most twelve hexadecimal digits, a 48-bit two's-complement number.</summary>
+        private static bool TryRegisterWord(string answer, out long units)
+        {
+            units = 0;
+            string[] tokens = Tokenize(answer);
+            ulong raw;
+            if (tokens.Length != 1
+                || tokens[0].Length > 12
+                || !ulong.TryParse(tokens[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out raw))
+            {
+                return false;
+            }
+            units = AsSigned48(raw);
+            return true;
+        }
+
+        /// <summary>A 48-bit register or sample word as the signed number it holds.</summary>
+        internal static long AsSigned48(ulong word)
+        {
+            return word >= (1UL << 47) ? unchecked((long)word - (1L << 48)) : (long)word;
         }
 
         public static bool TryReadHomed(IPmacService service, out bool isHomed)

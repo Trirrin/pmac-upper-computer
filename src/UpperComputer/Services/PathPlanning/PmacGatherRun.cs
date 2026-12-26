@@ -335,7 +335,7 @@ namespace UpperComputer.Services.PathPlanning
 
         /// <summary>
         /// Where the axes were at the newest whole sample read so far. While a rotary program buffer is
-        /// open PMAC answers no position, and the samples are then the only report of where the axes are.
+        /// open the executor takes the axes from the samples rather than asking where they are.
         /// </summary>
         internal bool TryGetLatestPosition(out double xMm, out double yMm)
         {
@@ -627,9 +627,7 @@ namespace UpperComputer.Services.PathPlanning
         /// <summary>Counts of a 48-bit two's-complement register, as millimeters. The register holds counts times <paramref name="unitsPerCount"/>.</summary>
         private static double ToMm(string word, double unitsPerCount)
         {
-            ulong raw = ParseWord(word);
-            long units = raw >= (1UL << 47) ? unchecked((long)raw - (1L << 48)) : (long)raw;
-            return units / unitsPerCount / StageBounds.CountsPerMm;
+            return PmacStageTelemetry.AsSigned48(ParseWord(word)) / unitsPerCount / StageBounds.CountsPerMm;
         }
 
         /// <summary>The controller drops leading zeros ($00008B is reported as $8B), so settings compare as numbers.</summary>

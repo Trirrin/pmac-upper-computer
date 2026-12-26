@@ -9,9 +9,9 @@ namespace UpperComputer.Services.PathPlanning
     /// The rotary program buffer of one coordinate system, through which a program larger than the
     /// controller's memory runs: the coordinate system executes the lines while the host keeps entering
     /// them. While the buffer is open, PMAC keeps as program lines the commands it can read as ones, among
-    /// them a bare variable query, so <see cref="IsOpenOnPort"/> has PmacStageTelemetry ask nothing. What
-    /// it answers instead is PR, LIST ROTARY, memory reads, the on-line program commands, and the status
-    /// report of the coordinate system (Clipper, 2026-12-25).
+    /// them a bare variable query, so <see cref="IsOpenOnPort"/> has PmacStageTelemetry ask nothing but
+    /// the position registers. What it answers instead is PR, LIST ROTARY, memory reads, the on-line
+    /// program commands, and the status report of the coordinate system (Clipper, 2026-12-25).
     /// </summary>
     internal sealed class PmacRotaryBuffer
     {
@@ -52,9 +52,20 @@ namespace UpperComputer.Services.PathPlanning
         /// <summary>
         /// True from an accepted OPEN ROT until the controller has answered CLOSE. It stays true when
         /// CLOSE went unanswered, because a buffer that stayed open would keep the commands meant as
-        /// on-line ones.
+        /// on-line ones. While it is true, the axes are read from their position registers
+        /// (<see cref="PmacStageTelemetry.TryReadPosition"/>).
         /// </summary>
         internal static bool IsOpenOnPort
+        {
+            get;
+            private set;
+        }
+
+        /// <summary>
+        /// What a count is in the actual position registers of motors 1 and 2, read before the buffer was
+        /// opened: an I-variable is kept as a program line while it is open. Null when they could not be read.
+        /// </summary>
+        internal static double[] PositionRegisterUnitsPerCount
         {
             get;
             private set;
@@ -94,6 +105,12 @@ namespace UpperComputer.Services.PathPlanning
         /// </summary>
         internal string Open()
         {
+            double motor1;
+            double motor2;
+            PositionRegisterUnitsPerCount = PmacStageTelemetry.TryReadRegisterUnitsPerCount(_service, out motor1, out motor2)
+                ? new[] { motor1, motor2 }
+                : null;
+
             string answer;
             string point = Command("B0");
 

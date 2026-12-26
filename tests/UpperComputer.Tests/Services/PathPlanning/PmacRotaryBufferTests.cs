@@ -145,10 +145,29 @@ namespace UpperComputer.Tests.Services.PathPlanning
 
             Assert.IsNull(rig.Buffer.Open());
 
-            CollectionAssert.AreEqual(new[] { "&1B0", "CLOSE", "OPEN ROT" }, rig.Service.SentCommands);
+            // The scale of the position registers is asked for first: once the buffer is open, an I-variable is kept as a program line.
+            CollectionAssert.AreEqual(new[] { "I108 I208", "&1B0", "CLOSE", "OPEN ROT" }, rig.Service.SentCommands);
+            CollectionAssert.AreEqual(new double[] { 3072.0, 3072.0 }, PmacRotaryBuffer.PositionRegisterUnitsPerCount);
             Assert.IsTrue(rig.Controller.IsRotaryOpen);
             Assert.IsTrue(rig.Buffer.IsOpen);
             Assert.IsTrue(PmacRotaryBuffer.IsOpenOnPort);
+        }
+
+        [TestMethod]
+        public void Open_WhenTheScaleOfThePositionRegistersIsNotAnswered_OpensTheBufferAllTheSame_AndThePositionStaysUnread()
+        {
+            Rig rig = new Rig();
+            rig.Service.RejectedCommands.Add("I108 I208");
+            Assert.IsNull(rig.Buffer.Define());
+
+            Assert.IsNull(rig.Buffer.Open());
+
+            Assert.IsTrue(rig.Buffer.IsOpen);
+            Assert.IsNull(PmacRotaryBuffer.PositionRegisterUnitsPerCount);
+            double xMm;
+            double yMm;
+            Assert.IsFalse(PmacStageTelemetry.TryReadPosition(rig.Service, out xMm, out yMm));
+            Assert.AreEqual("OPEN ROT", rig.LastCommand, "A position that cannot be converted is not asked for either.");
         }
 
         [TestMethod]
@@ -408,12 +427,14 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void WhileTheBufferIsOpen_NothingIsAskedOfTheController_AndOnceItIsClosedEverythingIsAgain()
+        public void WhileTheBufferIsOpen_ThePositionComesFromTheRegisters_AndNothingElseIsAsked_UntilItIsClosed()
         {
-            // A read of M145 M245 or of the soft limits would be kept as a line of the program.
+            // A read of M145 M245 or of the soft limits would be kept as a line of the program, and #1P #2P is refused.
             Rig rig = new Rig();
             PmacRotaryFeeder feeder = rig.Open("ABS");
+            FakeStage.SetPosition(rig.Service, 70.9995, -69.8245);
             rig.Service.ReadQueries.Clear();
+            rig.Service.SentCommands.Clear();
 
             MachineStatus status = rig.Service.GetStatus();
             double xMm;
@@ -436,12 +457,19 @@ namespace UpperComputer.Tests.Services.PathPlanning
             bool selectors = PmacStageTelemetry.TryReadRapidSpeedSelect(rig.Service, out motor1, out motor2);
             StageBounds limits = PmacStageTelemetry.ReadSoftLimits(rig.Service);
 
+            CollectionAssert.AreEqual(
+                new[] { "RHL:$00008B,1", "RHL:$00010B,1", "RHL:$00008B,1", "RHL:$00010B,1" },
+                rig.Service.SentCommands,
+                "Only the two position registers are read, once for the status and once for the position.");
             Assert.IsEmpty(rig.Service.ReadQueries);
             Assert.AreEqual("PcommServer 已连接", status.ConnectionText);
-            Assert.IsNull(status.PosX);
+            Assert.AreEqual(70.9995, status.PosX.Value, 1e-6);
+            Assert.AreEqual(-69.8245, status.PosY.Value, 1e-6);
             Assert.IsNull(status.IsHomed);
             Assert.IsNull(status.HomingState);
-            Assert.IsFalse(position);
+            Assert.IsTrue(position);
+            Assert.AreEqual(70.9995, xMm, 1e-6);
+            Assert.AreEqual(-69.8245, yMm, 1e-6);
             Assert.IsFalse(flags);
             Assert.IsFalse(home);
             Assert.IsFalse(homing);
@@ -452,13 +480,14 @@ namespace UpperComputer.Tests.Services.PathPlanning
             int refused;
             Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
             Assert.AreEqual(1, feeder.SentCount, "The buffer itself is still fed meanwhile.");
+            CollectionAssert.AreEqual(new[] { "ABS" }, rig.Controller.RotaryLines(1).ToArray(), "The line is kept; none of the reads is.");
 
             Assert.IsNull(rig.Buffer.Close());
             rig.Service.ReadQueries.Clear();
             status = rig.Service.GetStatus();
 
-            Assert.AreEqual(12.0, status.PosX);
-            Assert.AreEqual(34.0, status.PosY);
+            Assert.AreEqual(70.9995, status.PosX.Value, 1e-6);
+            Assert.AreEqual(-69.8245, status.PosY.Value, 1e-6);
             Assert.IsTrue(status.IsHomed);
             Assert.IsTrue(PmacStageTelemetry.TryReadMotionFlags(rig.Service, out xMoving, out yMoving, out xInPosition, out yInPosition));
             Assert.IsTrue(PmacStageTelemetry.ReadSoftLimits(rig.Service).FromController);
@@ -628,7 +657,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             StringAssert.Contains(left, "未能确认关闭");
             Assert.IsTrue(rig.Buffer.IsOpen);
             Assert.IsTrue(PmacRotaryBuffer.IsOpenOnPort);
-            Assert.IsNull(rig.Service.GetStatus().PosX);
+            Assert.AreEqual(12.0, rig.Service.GetStatus().PosX, "The position registers are answered all the same.");
 
             rig.Service.CommandHandler = inner;
             Assert.IsNull(PmacRotaryBuffer.Discard(rig.Service, 1));
