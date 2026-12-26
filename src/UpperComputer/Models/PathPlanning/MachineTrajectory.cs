@@ -43,6 +43,12 @@ namespace UpperComputer.Models.PathPlanning
         public int ProgramNumber { get; }
         public DateTime StartedAt { get; }
 
+        /// <summary>
+        /// True when the program ran from the rotary buffer, its lines entered while it ran; its program
+        /// number is then 0, the number PMAC gives the rotary program.
+        /// </summary>
+        public bool IsStreamed { get; }
+
         /// <summary>True when the program reached its end; false when it was stopped or could no longer be watched.</summary>
         public bool CompletedNormally { get; }
 
@@ -73,12 +79,14 @@ namespace UpperComputer.Models.PathPlanning
             IReadOnlyList<MachineTrajectorySample> samples,
             double samplePeriodMs,
             bool isTruncated,
-            int lostSamples)
+            int lostSamples,
+            bool isStreamed = false)
         {
             if (plan == null) throw new ArgumentNullException("plan");
             Plan = plan;
             ProgramNumber = programNumber;
             StartedAt = startedAt;
+            IsStreamed = isStreamed;
             CompletedNormally = completedNormally;
             Samples = samples ?? new MachineTrajectorySample[0];
             SamplePeriodMs = samplePeriodMs;

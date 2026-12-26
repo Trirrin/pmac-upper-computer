@@ -90,6 +90,7 @@ namespace UpperComputer.Ui
         private Button _btnMachineRun;
         private Button _btnMachineStop;
         private CheckBox _chkErrorAnalysis;
+        private CheckBox _chkStream;
         private Label _lblMachineStatus;
         private Button _btnPlayPause;
         private Button _btnResetPlay;
@@ -259,6 +260,7 @@ namespace UpperComputer.Ui
         internal Button MachineRunButton { get { return _btnMachineRun; } }
         internal Button MachineStopButton { get { return _btnMachineStop; } }
         internal CheckBox ErrorAnalysisCheckBox { get { return _chkErrorAnalysis; } }
+        internal CheckBox StreamCheckBox { get { return _chkStream; } }
         internal Button PlayButton { get { return _btnPlayPause; } }
         internal Label MachineStatusLabel { get { return _lblMachineStatus; } }
         internal Panel PlanInputs { get { return _leftPanel; } }
@@ -895,17 +897,34 @@ namespace UpperComputer.Ui
                 _chkErrorAnalysis,
                 "运行时用控制器 GATHER 采集两轴的实际与指令位置，结束后在「实机对比」页与规划对比；不勾选则不采集，控制器的采集设置与缓冲区都不动");
 
-            Label title = new Label { Text = "实机:", AutoSize = true, Location = new Point(314, 9) };
+            _chkStream = new CheckBox
+            {
+                Text = "流式下发",
+                Location = new Point(306, 8),
+                AutoSize = true
+            };
+            _chkStream.CheckedChanged += delegate
+            {
+                _machine.StreamPrograms = _chkStream.Checked;
+                UpdateMachineControls();
+            };
+            _machineToolTip.SetToolTip(
+                _chkStream,
+                "勾选：不写 PROG，程序体经控制器的 rotary 缓冲区边送边运行（程序比控制器内存大时只能这样跑）。\r\n"
+                    + "不勾选：PROG 装得下就整段下载并回读校验，装不下才自动改为流式。\r\n"
+                    + "流式期间控制器不回答位置查询，主窗口坐标显示 N/A，运行结束后恢复");
+
+            Label title = new Label { Text = "实机:", AutoSize = true, Location = new Point(396, 9) };
 
             _lblMachineStatus = new Label
             {
                 AutoEllipsis = true,
-                Location = new Point(348, 9),
-                Size = new Size(212, 17),
+                Location = new Point(430, 9),
+                Size = new Size(130, 17),
                 ForeColor = SystemColors.GrayText
             };
 
-            bar.Controls.AddRange(new Control[] { _btnInstall, _btnMachineRun, _btnMachineStop, _chkErrorAnalysis, title, _lblMachineStatus });
+            bar.Controls.AddRange(new Control[] { _btnInstall, _btnMachineRun, _btnMachineStop, _chkErrorAnalysis, _chkStream, title, _lblMachineStatus });
             bar.Resize += delegate
             {
                 _lblMachineStatus.Width = Math.Max(120, bar.ClientSize.Width - _lblMachineStatus.Left - 8);
@@ -1504,24 +1523,13 @@ namespace UpperComputer.Ui
                 : _machine.State == MotionExecutorState.Paused ? "继续" : "运行";
             _btnMachineStop.Enabled = active;
             _chkErrorAnalysis.Enabled = !active;
+            _chkStream.Enabled = !active;
             _btnPlayPause.Enabled = !active;
             _btnResetPlay.Enabled = !active;
             _trkTimeline.Enabled = !active;
             _cmbSpeedMult.Enabled = !active;
 
-            string status = _machine.StatusMessage;
-            bool isError = _machine.StatusIsError;
-            if (!current && _machine.IsInstalled && !isError)
-            {
-                status = "规划或参数已变更，请重新下载校验";
-            }
-            _lblMachineStatus.Text = status;
-            _lblMachineStatus.ForeColor = isError ? ErrorRed : SystemColors.GrayText;
-            _machineToolTip.SetToolTip(
-                _lblMachineStatus,
-                isError && !string.IsNullOrEmpty(_machine.LastReadbackText)
-                    ? status + Environment.NewLine + Environment.NewLine + _machine.LastReadbackText
-                    : status);
+            ShowMachineStatus(!current && _machine.IsInstalled);
 
             UpdateStatusBar();
 
@@ -1534,6 +1542,27 @@ namespace UpperComputer.Ui
                     handler();
                 }
             }
+        }
+
+        /// <summary>
+        /// The executor's status on the machine label. A streamed run changes it at every poll, while the
+        /// program is being sent, so it is shown again then and not only when the controls are updated.
+        /// </summary>
+        private void ShowMachineStatus(bool stale)
+        {
+            string status = _machine.StatusMessage;
+            bool isError = _machine.StatusIsError;
+            if (stale && !isError)
+            {
+                status = "规划或参数已变更，请重新下载校验";
+            }
+            _lblMachineStatus.Text = status;
+            _lblMachineStatus.ForeColor = isError ? ErrorRed : SystemColors.GrayText;
+            _machineToolTip.SetToolTip(
+                _lblMachineStatus,
+                isError && !string.IsNullOrEmpty(_machine.LastReadbackText)
+                    ? status + Environment.NewLine + Environment.NewLine + _machine.LastReadbackText
+                    : status);
         }
 
         private void UpdateStatusBar()
@@ -1677,6 +1706,12 @@ namespace UpperComputer.Ui
         internal void PollMachine()
         {
             _machine.Poll();
+
+            // A streamed run reports how far its program has been sent at every poll.
+            if (_machine.IsActive)
+            {
+                ShowMachineStatus(false);
+            }
         }
 
         private void Machine_Completed(MotionExecutionCompleted completed)
@@ -1737,10 +1772,10 @@ namespace UpperComputer.Ui
             StringBuilder run = new StringBuilder();
             run.AppendFormat(
                 CultureInfo.InvariantCulture,
-                "{0:yyyy-MM-dd HH:mm:ss}  {1}（PROG {2}）{3}",
+                "{0:yyyy-MM-dd HH:mm:ss}  {1}（{2}）{3}",
                 record.StartedAt,
                 record.Plan.StrategyDisplayName,
-                record.ProgramNumber,
+                record.IsStreamed ? "流式下发" : "PROG " + record.ProgramNumber.ToString(CultureInfo.InvariantCulture),
                 record.CompletedNormally ? "运行完成" : "提前结束");
             if (!ReferenceEquals(record.Plan, _currentPlan))
             {

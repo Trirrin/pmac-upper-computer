@@ -224,12 +224,32 @@ namespace UpperComputer.Services.PathPlanning
         }
 
         /// <summary>
+        /// How far a number of a listing may lie from the number that was sent for the listing to hold the
+        /// same statement. PMAC does not keep a time or a velocity as the decimal that was sent: a listing
+        /// of the Clipper reports 484.3619995 for 484.362 and -23.77600098 for -23.776 (2026-12-26). What
+        /// this lets pass is less than a hundredth of a count.
+        /// </summary>
+        internal const double NumberTolerance = 1e-5;
+
+        /// <summary>
+        /// Whether a listing holds the statements whose canonical form is <paramref name="expectedCanonical"/>:
+        /// the same words in the same order, and numbers that differ by no more than the precision PMAC keeps
+        /// them in.
+        /// </summary>
+        public static bool Agree(string expectedCanonical, string actualCanonical)
+        {
+            int difference;
+            return SameTokens(Tokenize(expectedCanonical), Tokenize(actualCanonical), out difference);
+        }
+
+        /// <summary>
         /// The lines of a LIST reply that the program body does not hold, when the reply is otherwise the
         /// body in order; null when it is not. PMAC keeps every command that reaches it while a buffer is
         /// open, so a client that polls the controller during the download leaves its commands in the program.
         /// </summary>
         public static string[] FindForeignLines(string desiredCanonical, string listed)
         {
+            List<Token> desired = Tokenize(desiredCanonical);
             string[] lines = WithoutAppendedReturn(listed).Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
             List<string> foreign = new List<string>();
             int consumed = 0;
@@ -241,19 +261,23 @@ namespace UpperComputer.Services.PathPlanning
                     continue;
                 }
 
-                string canonical = Canonicalize(line);
-                bool nextOfBody = consumed + canonical.Length <= desiredCanonical.Length
-                    && string.CompareOrdinal(desiredCanonical, consumed, canonical, 0, canonical.Length) == 0;
+                // A statement starts with a word, so no number of the body runs into the next statement's.
+                List<Token> canonical = Tokenize(Canonicalize(line));
+                bool nextOfBody = consumed + canonical.Count <= desired.Count;
+                for (int t = 0; nextOfBody && t < canonical.Count; t++)
+                {
+                    nextOfBody = SameToken(desired[consumed + t], canonical[t]);
+                }
                 if (nextOfBody)
                 {
-                    consumed += canonical.Length;
+                    consumed += canonical.Count;
                 }
                 else
                 {
                     foreign.Add(line);
                 }
             }
-            return consumed == desiredCanonical.Length && foreign.Count > 0 ? foreign.ToArray() : null;
+            return consumed == desired.Count && foreign.Count > 0 ? foreign.ToArray() : null;
         }
 
         /// <summary>Says what a read-back holds beyond the program, and why.</summary>
@@ -308,44 +332,120 @@ namespace UpperComputer.Services.PathPlanning
                 return "回读内容为空，控制器没有保存下载的程序";
             }
 
-            int firstDifference = 0;
-            while (firstDifference < expectedCanonical.Length
-                && firstDifference < actualCanonical.Length
-                && expectedCanonical[firstDifference] == actualCanonical[firstDifference])
-            {
-                firstDifference++;
-            }
+            List<Token> expected = Tokenize(expectedCanonical);
+            List<Token> actual = Tokenize(actualCanonical);
+            int firstDifference;
+            SameTokens(expected, actual, out firstDifference);
 
             int consumed = 0;
             for (int i = 0; i < body.Count; i++)
             {
-                string canonical = Canonicalize(body[i].Text);
-                if (firstDifference < consumed + canonical.Length)
+                int count = Tokenize(Canonicalize(body[i].Text)).Count;
+                if (firstDifference < consumed + count)
                 {
                     return string.Format(
                         CultureInfo.InvariantCulture,
                         "回读内容与下载内容不一致，自第 {0} 个语句「{1}」起：应为 {2}，实为 {3}",
                         i + 1,
                         body[i].Text,
-                        Excerpt(expectedCanonical, firstDifference),
-                        Excerpt(actualCanonical, firstDifference));
+                        Excerpt(expected, firstDifference),
+                        Excerpt(actual, firstDifference));
                 }
-                consumed += canonical.Length;
+                consumed += count;
             }
 
             return string.Format(
                 CultureInfo.InvariantCulture,
                 "回读内容比下载内容多出：{0}",
-                Excerpt(actualCanonical, firstDifference));
+                Excerpt(actual, firstDifference));
         }
 
-        private static string Excerpt(string canonical, int from)
+        /// <summary>A number of a canonical form, or one character of it.</summary>
+        private sealed class Token
         {
-            if (from >= canonical.Length)
+            internal readonly string Text;
+            internal readonly double? Number;
+
+            internal Token(string text, double? number)
+            {
+                Text = text;
+                Number = number;
+            }
+        }
+
+        private static readonly Regex NumberPattern = new Regex(
+            @"[-+]?(?:\d+\.?\d*|\.\d+)",
+            RegexOptions.Compiled);
+
+        private static List<Token> Tokenize(string canonical)
+        {
+            // One token to a character outside a number, so that a statement's last character and the next
+            // statement's first are never one token.
+            List<Token> tokens = new List<Token>();
+            if (string.IsNullOrEmpty(canonical))
+            {
+                return tokens;
+            }
+
+            int textFrom = 0;
+            foreach (Match match in NumberPattern.Matches(canonical))
+            {
+                AddText(tokens, canonical, textFrom, match.Index);
+                tokens.Add(new Token(match.Value, double.Parse(match.Value, CultureInfo.InvariantCulture)));
+                textFrom = match.Index + match.Length;
+            }
+            AddText(tokens, canonical, textFrom, canonical.Length);
+            return tokens;
+        }
+
+        private static void AddText(List<Token> tokens, string canonical, int from, int to)
+        {
+            for (int i = from; i < to; i++)
+            {
+                tokens.Add(new Token(canonical[i].ToString(), null));
+            }
+        }
+
+        /// <summary>Whether both hold the same tokens, and where the first one that differs stands.</summary>
+        private static bool SameTokens(List<Token> expected, List<Token> actual, out int firstDifference)
+        {
+            int count = Math.Min(expected.Count, actual.Count);
+            for (firstDifference = 0; firstDifference < count; firstDifference++)
+            {
+                if (!SameToken(expected[firstDifference], actual[firstDifference]))
+                {
+                    return false;
+                }
+            }
+            return expected.Count == actual.Count;
+        }
+
+        private static bool SameToken(Token expected, Token actual)
+        {
+            if (expected.Number.HasValue != actual.Number.HasValue)
+            {
+                return false;
+            }
+            if (!expected.Number.HasValue)
+            {
+                return string.Equals(expected.Text, actual.Text, StringComparison.Ordinal);
+            }
+            double larger = Math.Max(Math.Abs(expected.Number.Value), Math.Abs(actual.Number.Value));
+            return Math.Abs(expected.Number.Value - actual.Number.Value) <= NumberTolerance * (1.0 + larger);
+        }
+
+        private static string Excerpt(List<Token> tokens, int from)
+        {
+            if (from >= tokens.Count)
             {
                 return "（结束）";
             }
-            return "…" + canonical.Substring(from, Math.Min(24, canonical.Length - from)) + "…";
+            StringBuilder excerpt = new StringBuilder();
+            for (int i = from; i < tokens.Count && excerpt.Length < 24; i++)
+            {
+                excerpt.Append(tokens[i].Text);
+            }
+            return "…" + excerpt + "…";
         }
     }
 }

@@ -14,7 +14,8 @@ namespace UpperComputer.Tests.Helpers
     /// as measured on 2026-12-15 and 2026-12-16 (I9 = 2): a PROG that does not exist, and a page that
     /// starts past the last word of one, are refused with ERR003; keywords are reported in short form and
     /// the tokens of a statement packed without spaces; CLOSE stores a closing RETURN; and a command that
-    /// reaches the controller while a buffer is open is kept in the program.
+    /// reaches the controller while a buffer is open is kept in the program. The rotary buffers follow the
+    /// Clipper as measured on 2026-12-25.
     /// </summary>
     internal sealed class FakePmacController
     {
@@ -26,27 +27,40 @@ namespace UpperComputer.Tests.Helpers
 
         private static readonly Regex OpenProgPattern = new Regex(@"^OPEN PROG (\d+)", RegexOptions.IgnoreCase);
         private static readonly Regex ListProgPattern = new Regex(@"^LIST PROG (\d+),(\d+),(\d+)$", RegexOptions.IgnoreCase);
+        private static readonly Regex RunProgramPattern = new Regex(@"^B(\d+)R$", RegexOptions.IgnoreCase);
         private static readonly Regex ReadTablePattern = new Regex(@"^RHX:\$([0-9A-F]{6}),(\d+)$", RegexOptions.IgnoreCase);
         private static readonly Regex LongKeyword = new Regex(@"\b(LINEAR|RAPID|DWELL|CIRCLE1|CIRCLE2|RETURN|NORMAL)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex RapidSpeedSelectWrite = new Regex(@"^I([12])90=([-+0-9.]+)$", RegexOptions.IgnoreCase);
         private const string RapidSpeedSelectQuery = "I190 I290";
 
-        // Rotary program buffers as the SRM describes them. They have not been tried on the Clipper
-        // (2026-12-22). &n DEFINE ROT n takes n words of the free memory, and is refused with ERR003
-        // while a gather buffer exists; &n DELETE ROT gives them back, and is refused while the buffers
-        // are open, while a gather buffer exists, or while a lower-numbered coordinate system has one.
-        // &nB0 points the coordinate system at its rotary program, but is a line of the program once the
-        // buffers are open. OPEN ROT is refused with ERR007 while a PROG is being entered. From then on
-        // the port keeps every statement, every read of an M-variable and every assignment, as the SRM
-        // says it does, and answers the rest as it does while no buffer is open. PR answers how many
-        // lines the addressed coordinate system has not executed. CLOSE appends RETURN and closes the
-        // buffers. A line is kept in as many words as it holds values, at least one (Clipper, 2026-12-16),
-        // and one that does not fit the words left is refused with ERR006, as a PROG statement that does
-        // not fit is; what the Clipper does then is not known.
+        // Rotary program buffers as the Clipper behaved on 2026-12-25. &n DEFINE ROT n takes n words of the
+        // free memory just below its top, and is refused with ERR003 while a gather buffer exists or a
+        // lower-numbered coordinate system has a rotary buffer. PMAC stores no line in the last word of the
+        // buffer (20 words hold 19 one-word lines), so the lines not yet calculated may take n - 1 words; a
+        // line beyond that is refused with ERR006 and nothing of it is kept. Their words are free again once
+        // they are calculated, long before they are executed: the storage pointer then wraps over them. A
+        // line that does not fit between the pointer and the last word is stored whole at the start of the
+        // buffer. From B0, given while no buffer is open, R runs the rotary program, which is then executing
+        // until A, through its last line and the RETURN that CLOSE appends; &n DELETE ROT is refused with
+        // ERR001 meanwhile, and with ERR003 while the buffers are open or a gather buffer exists. OPEN ROT is
+        // refused with ERR007 while a PROG is being entered. From then on the port keeps every statement,
+        // every read of a variable and every assignment as the SRM says it does, and answers the rest as it
+        // does while no buffer is open. PR answers how many lines the addressed coordinate system has not
+        // calculated. LIST ROTARY reports the lines of the turn of the buffer that lies from its start to
+        // the storage pointer, in short form and without addresses. X: and Y:$003141 hold the start and the
+        // storage pointer of the first coordinate system's buffer, and &n?? its status: Running Program
+        // from R until A, In Position as the motor flags have it, Run-Time Error while RuntimeErrorWord is
+        // set, which Y:$002014 then reports.
         private static readonly Regex CoordinateSystemPrefix = new Regex(@"^&(\d+)\s*(.*)$", RegexOptions.IgnoreCase);
         private static readonly Regex DefineRot = new Regex(@"^DEFINE ROT (\d+)$", RegexOptions.IgnoreCase);
         private static readonly Regex DeleteRot = new Regex(@"^DELETE ROT(ARY)?$", RegexOptions.IgnoreCase);
         private static readonly Regex OpenRot = new Regex(@"^OPEN ROT(ARY)?$", RegexOptions.IgnoreCase);
+        private static readonly Regex RotaryPointerRead = new Regex(@"^RH([XY]):\$0*3141,1$", RegexOptions.IgnoreCase);
+
+        // Y:$002014 of the first coordinate system, $80 apart from one system to the next.
+        private static readonly Regex RuntimeErrorWordRead = new Regex(
+            @"^RHY:\$0*(2014|2094|2114|2194|2214|2294|2314|2394|2414|2494|2514|2594|2614|2694|2714|2794),1$",
+            RegexOptions.IgnoreCase);
         private static readonly Regex VariableCommand = new Regex(@"^[MIPQ]\d+", RegexOptions.IgnoreCase);
         private static readonly Regex Number = new Regex(@"[-+]?\d+(?:\.\d+)?", RegexOptions.Compiled);
         private static readonly Regex Value = new Regex(@"^[-+]?\d+(?:\.\d+)?(?::[-+]?\d+(?:\.\d+)?)?$", RegexOptions.Compiled);
@@ -109,6 +123,10 @@ namespace UpperComputer.Tests.Helpers
         private int _entryStatements;
         private readonly Dictionary<int, RotaryBuffer> _rotary = new Dictionary<int, RotaryBuffer>();
         private bool _rotaryOpen;
+
+        // Coordinate systems pointed at their rotary program by B0, and those executing a program.
+        private readonly HashSet<int> _pointed = new HashSet<int>();
+        private readonly HashSet<int> _executing = new HashSet<int>();
         private int _addressed = 1;
 
         public FakePmacController(FakePmacService service)
@@ -138,6 +156,29 @@ namespace UpperComputer.Tests.Helpers
 
         /// <summary>Applied to every page read from the gather buffer, to reproduce a reply that does not come back whole.</summary>
         public Func<string, string> GatherPageTransform { get; set; }
+
+        /// <summary>
+        /// The run-time error word of a coordinate system (Y:$002014 of the first): while it is not zero the
+        /// coordinate system reports a run-time error, as after it stopped a program on one.
+        /// </summary>
+        public int RuntimeErrorWord { get; set; }
+
+        /// <summary>Applied to every LIST ROTARY reply, to reproduce a listing that differs from what was sent.</summary>
+        public Func<string, string> RotaryListingTransform { get; set; }
+
+        /// <summary>Top of the memory a buffer can be defined in: below every rotary buffer that exists.</summary>
+        private int RotaryTop
+        {
+            get
+            {
+                int top = TopOfFreeMemory;
+                foreach (RotaryBuffer buffer in _rotary.Values)
+                {
+                    top -= buffer.Words;
+                }
+                return top;
+            }
+        }
 
         // The servo counter, which every sample holds and which advances by I5049 with each; it starts
         // where a Clipper was on 2026-12-22.
@@ -255,9 +296,9 @@ namespace UpperComputer.Tests.Helpers
             Match pointer = GatherPointerRead.Match(command);
             if (pointer.Success)
             {
-                int bufferStart = TopOfFreeMemory - _bufferWords;
+                int bufferStart = RotaryTop - _bufferWords;
                 int word = _bufferWords == 0
-                    ? TopOfFreeMemory
+                    ? RotaryTop
                     : pointer.Groups[1].Value == "X" ? bufferStart : bufferStart + _gatherPosition;
                 return word.ToString("X6", CultureInfo.InvariantCulture) + "\r\n";
             }
@@ -320,7 +361,7 @@ namespace UpperComputer.Tests.Helpers
             {
                 return null;
             }
-            int first = Convert.ToInt32(read.Groups[1].Value, 16) - (TopOfFreeMemory - _bufferWords);
+            int first = Convert.ToInt32(read.Groups[1].Value, 16) - (RotaryTop - _bufferWords);
             int length = int.Parse(read.Groups[2].Value, CultureInfo.InvariantCulture);
             if (_bufferWords == 0 || first < 0 || first + length > _bufferWords)
             {
@@ -348,7 +389,7 @@ namespace UpperComputer.Tests.Helpers
             if (define.Success)
             {
                 int words = int.Parse(define.Groups[1].Value, CultureInfo.InvariantCulture);
-                if (_bufferWords > 0 || words < 1 || HasRotaryBelow(_addressed))
+                if (_bufferWords > 0 || words < 2 || HasRotaryBelow(_addressed))
                 {
                     return "\aERR003\r\n";
                 }
@@ -356,9 +397,10 @@ namespace UpperComputer.Tests.Helpers
                 RotaryBuffer replaced;
                 if (_rotary.TryGetValue(_addressed, out replaced))
                 {
+                    _rotary.Remove(_addressed);
                     _freeWords += replaced.Words;
                 }
-                _rotary[_addressed] = new RotaryBuffer(words);
+                _rotary[_addressed] = new RotaryBuffer(words, RotaryTop - words);
                 _freeWords -= words;
                 return string.Empty;
             }
@@ -369,6 +411,10 @@ namespace UpperComputer.Tests.Helpers
                 if (_rotaryOpen || _bufferWords > 0 || !_rotary.TryGetValue(_addressed, out buffer) || HasRotaryBelow(_addressed))
                 {
                     return "\aERR003\r\n";
+                }
+                if (buffer.Live)
+                {
+                    return "\aERR001\r\n";
                 }
                 _rotary.Remove(_addressed);
                 _freeWords += buffer.Words;
@@ -381,30 +427,83 @@ namespace UpperComputer.Tests.Helpers
                 {
                     _rotaryOpen = true;
                 }
+                else if (string.Equals(command, "B0", StringComparison.OrdinalIgnoreCase))
+                {
+                    _pointed.Add(_addressed);
+                }
                 return null;
-            }
-
-            if (string.Equals(command, "PR", StringComparison.OrdinalIgnoreCase))
-            {
-                RotaryBuffer pointed;
-                int left = _rotary.TryGetValue(_addressed, out pointed) ? pointed.Lines.Count - pointed.Executed : 0;
-                return left.ToString(CultureInfo.InvariantCulture) + "\r\n";
             }
 
             RotaryBuffer target;
-            if (!_rotary.TryGetValue(_addressed, out target) || !IsProgramLine(command))
+            bool hasBuffer = _rotary.TryGetValue(_addressed, out target);
+            if (string.Equals(command, "PR", StringComparison.OrdinalIgnoreCase))
+            {
+                int left = hasBuffer ? target.Stored.Count - target.Calculated : 0;
+                return left.ToString(CultureInfo.InvariantCulture) + "\r\n";
+            }
+            if (string.Equals(command, "LIST ROTARY", StringComparison.OrdinalIgnoreCase))
+            {
+                string listing = hasBuffer ? target.Listing() : string.Empty;
+                return RotaryListingTransform != null ? RotaryListingTransform(listing) : listing;
+            }
+            if (!hasBuffer || !IsProgramLine(command))
             {
                 return null;
             }
 
-            int lineWords = LineWords(command);
-            if (target.WordsInUse + lineWords > target.Words)
+            return target.TryStore(command, LineWords(command)) ? string.Empty : "\aERR006\r\n";
+        }
+
+        /// <summary>
+        /// What &lt;n??&gt; reports of the addressed coordinate system, as eighteen hexadecimal characters
+        /// of three words: Running Program is bit 0 of the first, Run-Time Error bit 22, Rotary Buffer
+        /// Request bit 16, and In Position bit 17 of the second.
+        /// </summary>
+        private string AnswerStatus()
+        {
+            int first = 0x280030 | (_executing.Contains(_addressed) ? 1 : 0);
+            RotaryBuffer buffer;
+            bool linesAhead = _rotary.TryGetValue(_addressed, out buffer) && buffer.Stored.Count > buffer.Calculated;
+            int second = (RuntimeErrorWord != 0 ? 0x400000 : 0)
+                | (linesAhead ? 0x010000 : 0)
+                | (IsInPosition() ? 0x020000 : 0);
+            return first.ToString("X6", CultureInfo.InvariantCulture)
+                + second.ToString("X6", CultureInfo.InvariantCulture)
+                + "000000\r\n";
+        }
+
+        private bool IsInPosition()
+        {
+            string flags;
+            string[] tokens = _service.VariableResponses.TryGetValue("M137 M237 M140 M240", out flags)
+                ? flags.Split(' ')
+                : new string[0];
+            int[] values = new int[4];
+            for (int i = 0; i < values.Length; i++)
             {
-                return "\aERR006\r\n";
+                int.TryParse(tokens.Length == 4 ? tokens[i] : "x", NumberStyles.Integer, CultureInfo.InvariantCulture, out values[i]);
             }
-            target.Lines.Add(command);
-            target.WordsInUse += lineWords;
-            return string.Empty;
+            return tokens.Length == 4 && values[0] == 0 && values[1] == 0 && values[2] != 0 && values[3] != 0;
+        }
+
+        private string AnswerRotaryPointers(char register)
+        {
+            RotaryBuffer buffer;
+            if (!_rotary.TryGetValue(1, out buffer))
+            {
+                return RotaryTop.ToString("X6", CultureInfo.InvariantCulture) + "\r\n";
+            }
+            int word = buffer.Start + (register == 'X' ? 0 : buffer.Pointer);
+            return word.ToString("X6", CultureInfo.InvariantCulture) + "\r\n";
+        }
+
+        // The run-time error word of the coordinate system an address of the form Y:$0020xx belongs to.
+        private string AnswerErrorWord(int address)
+        {
+            int system = (address - 0x002014) / 0x80 + 1;
+            return address >= 0x002014 && system >= 1 && system <= 16 && RuntimeErrorWord != 0 && system == _addressed
+                ? RuntimeErrorWord.ToString("X6", CultureInfo.InvariantCulture) + "\r\n"
+                : "000000\r\n";
         }
 
         private bool HasRotaryBelow(int coordinateSystem)
@@ -446,8 +545,11 @@ namespace UpperComputer.Tests.Helpers
                     return true;
                 }
             }
-            return tokens.Length <= 2 && StatementKeywords.Contains(tokens[0]);
+            return tokens.Length <= 2 && (StatementKeywords.Contains(tokens[0]) || KeywordWithAxes.IsMatch(tokens[0]));
         }
+
+        // INC(R), ABS and FRAX(X,Y) as the emitter writes them.
+        private static readonly Regex KeywordWithAxes = new Regex(@"^(INC|ABS|FRAX)\([A-Z,]+\)$", RegexOptions.Compiled);
 
         private static int LineWords(string line)
         {
@@ -485,7 +587,10 @@ namespace UpperComputer.Tests.Helpers
             return _rotary.TryGetValue(coordinateSystem, out buffer) ? buffer.WordsInUse : 0;
         }
 
-        /// <summary>Every line kept in the rotary buffer of a coordinate system so far, executed or not.</summary>
+        /// <summary>
+        /// The lines of the turn of the rotary buffer of a coordinate system that lies from its start to
+        /// its storage pointer, in the order stored: the latest lines, as LIST ROTARY reports them.
+        /// </summary>
         public IReadOnlyList<string> RotaryLines(int coordinateSystem)
         {
             RotaryBuffer buffer;
@@ -493,29 +598,150 @@ namespace UpperComputer.Tests.Helpers
             {
                 return new string[0];
             }
-            return buffer.Lines;
+            return buffer.Texts();
         }
 
-        /// <summary>Lets the rotary program of a coordinate system execute count of the lines it holds.</summary>
-        public void ExecuteRotaryLines(int coordinateSystem, int count)
+        /// <summary>Words the storage pointer of the first coordinate system's rotary buffer lies beyond its start.</summary>
+        public int RotaryPointerWords()
         {
-            RotaryBuffer buffer = _rotary[coordinateSystem];
-            while (count-- > 0 && buffer.Executed < buffer.Lines.Count)
-            {
-                buffer.WordsInUse -= LineWords(buffer.Lines[buffer.Executed]);
-                buffer.Executed++;
-            }
+            RotaryBuffer buffer;
+            return _rotary.TryGetValue(1, out buffer) ? buffer.Pointer : 0;
         }
 
+        /// <summary>True once R started the rotary program of a coordinate system, until A.</summary>
+        public bool IsRotaryProgramLive(int coordinateSystem)
+        {
+            RotaryBuffer buffer;
+            return _rotary.TryGetValue(coordinateSystem, out buffer) && buffer.Live;
+        }
+
+        /// <summary>Lines of the rotary buffer of a coordinate system the controller has calculated so far.</summary>
+        public int RotaryLinesCalculated(int coordinateSystem)
+        {
+            RotaryBuffer buffer;
+            return _rotary.TryGetValue(coordinateSystem, out buffer) ? buffer.Calculated : 0;
+        }
+
+        /// <summary>Lets the controller calculate count of the lines it holds, which frees their words.</summary>
+        public void CalculateRotaryLines(int coordinateSystem, int count)
+        {
+            _rotary[coordinateSystem].Calculate(count);
+        }
+
+        // A rotary buffer as a ring of Words - 1 slots. Every line ever stored is kept in Stored, in order,
+        // so that the ones calculated can be counted off however a turn of the buffer wrote over earlier
+        // ones; Owner says for each slot which line lies there. The lines not yet calculated hold their
+        // words; the storage pointer stands on the next free slot, or on the last word of the buffer when
+        // they are all taken, and a line that does not fit before that word starts at slot 0.
         private sealed class RotaryBuffer
         {
             public readonly int Words;
-            public readonly List<string> Lines = new List<string>();
-            public int Executed;
-            public int WordsInUse;
+            public readonly int Start;
 
-            public RotaryBuffer(int words)
+            // Every line stored, in the order stored, written-over ones included.
+            public readonly List<StoredLine> Stored = new List<StoredLine>();
+            public readonly int[] Owner;
+            public int Calculated;
+            public int WordsInUse;
+            public int Pointer;
+            public bool Live;
+
+            public RotaryBuffer(int words, int start)
             {
+                Words = words;
+                Start = start;
+                Owner = new int[words];
+                for (int slot = 0; slot < Owner.Length; slot++)
+                {
+                    Owner[slot] = -1;
+                }
+            }
+
+            private int Slots
+            {
+                get { return Words - 1; }
+            }
+
+            public bool TryStore(string text, int words)
+            {
+                if (WordsInUse + words > Slots)
+                {
+                    return false;
+                }
+
+                int slot = Pointer == Slots || Pointer + words > Slots ? 0 : Pointer;
+                for (int i = 0; i < words; i++)
+                {
+                    Owner[slot + i] = Stored.Count;
+                }
+                Stored.Add(new StoredLine(text, slot, words));
+                Pointer = slot + words;
+                WordsInUse += words;
+                return true;
+            }
+
+            /// <summary>Calculates count lines from where the controller left off, which frees their words.</summary>
+            public void Calculate(int count)
+            {
+                while (count-- > 0 && Calculated < Stored.Count)
+                {
+                    WordsInUse -= Stored[Calculated].Words;
+                    Calculated++;
+                }
+            }
+
+            /// <summary>The lines that lie from the start of the buffer up to the storage pointer, in the order they lie.</summary>
+            public List<StoredLine> Turn()
+            {
+                List<StoredLine> turn = new List<StoredLine>();
+                int last = -1;
+                for (int slot = 0; slot < Pointer; slot++)
+                {
+                    if (Owner[slot] >= 0 && Owner[slot] != last)
+                    {
+                        turn.Add(Stored[Owner[slot]]);
+                        last = Owner[slot];
+                    }
+                }
+                return turn;
+            }
+
+            public List<string> Texts()
+            {
+                List<string> texts = new List<string>();
+                foreach (StoredLine line in Turn())
+                {
+                    texts.Add(line.Text);
+                }
+                return texts;
+            }
+
+            /// <summary>LIST ROTARY: the lines of the turn of the buffer, in short form and packed as a listing of the Clipper.</summary>
+            public string Listing()
+            {
+                StringBuilder listing = new StringBuilder();
+                foreach (StoredLine line in Turn())
+                {
+                    foreach (string token in Tokens(line.Text))
+                    {
+                        listing.Append(token);
+                    }
+                    listing.Append('\n');
+                }
+                return listing.ToString();
+            }
+        }
+
+        private struct StoredLine
+        {
+            public readonly string Text;
+            public readonly int Start;
+            public readonly int Words;
+
+            public StoredLine(string text, int start, int words)
+            {
+                Text = text;
+                Start = start;
                 Words = words;
             }
         }
@@ -563,15 +789,10 @@ namespace UpperComputer.Tests.Helpers
                     _programs[_entryNumber] = _entry;
                     _entry = null;
                 }
-                if (_rotaryOpen)
-                {
-                    foreach (RotaryBuffer buffer in _rotary.Values)
-                    {
-                        buffer.Lines.Add("RETURN");
-                        buffer.WordsInUse++;
-                    }
-                    _rotaryOpen = false;
-                }
+
+                // For a rotary buffer CLOSE appends the RETURN that ends its program, which takes none of
+                // its words: the pointer stays and LIST ROTARY does not show it.
+                _rotaryOpen = false;
                 return string.Empty;
             }
 
@@ -591,6 +812,48 @@ namespace UpperComputer.Tests.Helpers
             if (rotary != null)
             {
                 return rotary;
+            }
+
+            // With no PROG being entered these are on-line commands; R starts the rotary program the
+            // coordinate system was pointed at, open or closed, and A ends whatever program is executing.
+            if (string.Equals(command, "??", StringComparison.OrdinalIgnoreCase))
+            {
+                return AnswerStatus();
+            }
+            Match rotaryPointer = RotaryPointerRead.Match(command);
+            if (rotaryPointer.Success)
+            {
+                return AnswerRotaryPointers(rotaryPointer.Groups[1].Value[0]);
+            }
+            Match errorWord = RuntimeErrorWordRead.Match(command);
+            if (errorWord.Success)
+            {
+                return AnswerErrorWord(Convert.ToInt32(errorWord.Groups[1].Value, 16));
+            }
+            if (string.Equals(command, "A", StringComparison.OrdinalIgnoreCase))
+            {
+                _executing.Remove(_addressed);
+                RotaryBuffer ended;
+                if (_rotary.TryGetValue(_addressed, out ended))
+                {
+                    ended.Live = false;
+                }
+                return string.Empty;
+            }
+            if (string.Equals(command, "R", StringComparison.OrdinalIgnoreCase))
+            {
+                RotaryBuffer started;
+                if (_pointed.Contains(_addressed) && _rotary.TryGetValue(_addressed, out started))
+                {
+                    started.Live = true;
+                }
+                _executing.Add(_addressed);
+                return string.Empty;
+            }
+            if (RunProgramPattern.IsMatch(command))
+            {
+                _executing.Add(_addressed);
+                return string.Empty;
             }
 
             string gather = AnswerGather(command);

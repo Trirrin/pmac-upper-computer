@@ -238,6 +238,7 @@ namespace UpperComputer.Services.PathPlanning
             IPmacService service,
             MotionPlan plan,
             int programNumber,
+            bool streamed,
             DateTime startedAt,
             bool completedNormally,
             out string left)
@@ -328,14 +329,35 @@ namespace UpperComputer.Services.PathPlanning
                 samples,
                 _periodMs,
                 failure != null,
-                lostSamples);
+                lostSamples,
+                streamed);
+        }
+
+        /// <summary>
+        /// Where the axes were at the newest whole sample read so far. While a rotary program buffer is
+        /// open PMAC answers no position, and the samples are then the only report of where the axes are.
+        /// </summary>
+        internal bool TryGetLatestPosition(out double xMm, out double yMm)
+        {
+            xMm = 0.0;
+            yMm = 0.0;
+            if (_words.Count < SourcesPerSample)
+            {
+                return false;
+            }
+
+            int first = _words.Count - SourcesPerSample;
+            xMm = ToMm(_words[first], _positionUnitsPerCountX);
+            yMm = ToMm(_words[first + 1], _positionUnitsPerCountY);
+            return true;
         }
 
         /// <summary>
         /// For a run that did not start or can no longer be watched. While the controller still answers,
-        /// gathering is ended, the buffer deleted, and the settings put back. Returns what was left, or null.
+        /// gathering is ended, the buffer deleted, and the settings put back. Returns what was left, or null;
+        /// <paramref name="why"/> says why nothing could be put back.
         /// </summary>
-        internal string Abandon(IPmacService service, bool connected)
+        internal string Abandon(IPmacService service, bool connected, string why = "连接已断开")
         {
             List<string> unresolved = new List<string>();
             if (connected)
@@ -354,7 +376,7 @@ namespace UpperComputer.Services.PathPlanning
             }
             else if (_settingsChanged)
             {
-                unresolved.Add("连接已断开，采集设置未还原；采集缓冲区留到下次「下载校验」时删除");
+                unresolved.Add("采集设置未还原（" + why + "）；采集缓冲区留到下次「下载校验」时删除");
             }
             return unresolved.Count == 0 ? null : string.Join("；", unresolved.ToArray());
         }

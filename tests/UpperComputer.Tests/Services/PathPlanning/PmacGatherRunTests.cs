@@ -171,7 +171,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             DateTime startedAt = new DateTime(2026, 12, 16, 20, 1, 2);
 
             string left;
-            MachineTrajectoryRecord record = run.Finish(service, plan, 10, startedAt, true, out left);
+            MachineTrajectoryRecord record = run.Finish(service, plan, 10, false, startedAt, true, out left);
 
             Assert.IsNull(left);
             Assert.IsNotNull(record);
@@ -220,7 +220,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             controller.AddGatheredSample(1, 0, 1, 0);
 
             string left;
-            MachineTrajectoryRecord record = run.Finish(service, plan, 10, DateTime.Now, true, out left);
+            MachineTrajectoryRecord record = run.Finish(service, plan, 10, false, DateTime.Now, true, out left);
 
             Assert.IsNull(record);
             StringAssert.Contains(left, "实机轨迹没有读到");
@@ -245,7 +245,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             AddSamples(controller, 100);
 
             string left;
-            MachineTrajectoryRecord record = run.Finish(service, plan, 10, DateTime.Now, true, out left);
+            MachineTrajectoryRecord record = run.Finish(service, plan, 10, false, DateTime.Now, true, out left);
 
             Assert.IsNotNull(record, "The pages that came back whole are kept.");
             Assert.HasCount(95, record.Samples);
@@ -345,7 +345,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.HasCount(1, service.SentCommands.FindAll(c => c.StartsWith("DEFINE GATHER", StringComparison.Ordinal)));
 
             string left;
-            MachineTrajectoryRecord record = run.Finish(service, plan, 10, DateTime.Now, true, out left);
+            MachineTrajectoryRecord record = run.Finish(service, plan, 10, false, DateTime.Now, true, out left);
 
             Assert.IsNull(left);
             Assert.HasCount(53, record.Samples);
@@ -401,7 +401,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             CollectionAssert.AreEqual(new[] { Read(285, 5, SmallBufferWords), Read(0, 15, SmallBufferWords) }, PagesRead(service));
 
             string left;
-            MachineTrajectoryRecord record = run.Finish(service, plan, 10, DateTime.Now, true, out left);
+            MachineTrajectoryRecord record = run.Finish(service, plan, 10, false, DateTime.Now, true, out left);
 
             Assert.IsNull(left);
             Assert.HasCount(61, record.Samples);
@@ -431,7 +431,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             run.Poll(service);
 
             string left;
-            MachineTrajectoryRecord record = run.Finish(service, plan, 10, DateTime.Now, true, out left);
+            MachineTrajectoryRecord record = run.Finish(service, plan, 10, false, DateTime.Now, true, out left);
 
             Assert.IsNull(left);
             Assert.HasCount(57 + 299, record.Samples);
@@ -469,7 +469,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
                 "The page is asked for again.");
 
             string left;
-            MachineTrajectoryRecord record = run.Finish(service, plan, 10, DateTime.Now, true, out left);
+            MachineTrajectoryRecord record = run.Finish(service, plan, 10, false, DateTime.Now, true, out left);
 
             Assert.IsNull(left);
             Assert.HasCount(30, record.Samples);

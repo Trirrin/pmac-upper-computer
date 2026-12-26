@@ -301,6 +301,39 @@ namespace UpperComputer.Tests.Ui
         }
 
         [TestMethod]
+        public void StreamCheckBox_MakesTheWorkbenchRunTheProgramFromTheRotaryBuffer_AndSaysSoInTheMeasuredTab()
+        {
+            using (Workbench bench = new Workbench(message => true))
+            {
+                Assert.IsFalse(bench.Form.StreamCheckBox.Checked, "Off, a program goes to its PROG unless that cannot hold it.");
+                bench.Connect();
+                bench.Form.StreamCheckBox.Checked = true;
+
+                bench.StartProgram();
+
+                Assert.IsTrue(bench.Controller.IsRotaryProgramLive(1));
+                Assert.IsNull(bench.Controller.GetProgram(10), "No PROG was written.");
+                StringAssert.Contains(bench.Form.MachineStatusLabel.Text, "已送入 ", "The label says how far the program has been sent.");
+                Assert.IsFalse(bench.Form.StreamCheckBox.Enabled, "The choice is fixed while the program runs.");
+
+                // Once every line is sent the buffer is closed, and the label says so at the next poll.
+                bench.AdvanceTo(100);
+                Assert.IsFalse(bench.Controller.IsRotaryOpen);
+                Assert.AreEqual("流式程序运行中", bench.Form.MachineStatusLabel.Text);
+
+                bench.RunToTheEnd();
+
+                MachineTrajectoryReport report = bench.Form.MachineReport;
+                Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
+                Assert.IsTrue(report.Record.IsStreamed);
+                StringAssert.Contains(bench.Form.RunInfoLabel.Text, "流式下发");
+                Assert.IsFalse(bench.Form.RunInfoLabel.Text.Contains("PROG"), bench.Form.RunInfoLabel.Text);
+                Assert.AreEqual(0, bench.Controller.RotaryWords(1));
+                Assert.IsFalse(bench.Controller.IsGathering);
+            }
+        }
+
+        [TestMethod]
         public void Replanning_KeepsTheRecordOfTheLastRun_ButTakesItsPathOffThePlanOnScreen()
         {
             using (Workbench bench = new Workbench(message => true))

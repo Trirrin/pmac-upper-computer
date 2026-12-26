@@ -12,8 +12,10 @@ namespace UpperComputer.Services
 {
     /// <summary>
     /// Installs a planned program in the controller, runs it, and follows the run by polling the motors
-    /// while the controller gathers the positions of the axes. Every member runs synchronously on the
-    /// caller's thread, which must own the PcommServer transport.
+    /// while the controller gathers the positions of the axes. A program no PROG can hold runs from the
+    /// rotary program buffer instead, its lines entered while it runs, as any program does when
+    /// <see cref="StreamPrograms"/> is set. Every member runs synchronously on the caller's thread, which
+    /// must own the PcommServer transport.
     /// </summary>
     public sealed class PmacMotionExecutor
     {
@@ -38,6 +40,9 @@ namespace UpperComputer.Services
         private const double ProgramRapidSpeedSelect = 1.0;
         private const int RapidMotorCount = 2;
 
+        // Said when the rotary buffer could not be closed: PMAC would keep what is sent as a program line.
+        private const string PortClosedReason = "rotary 缓冲区未能关闭，不能再向控制器发命令";
+
         private enum StopPhase
         {
             None = 0,
@@ -54,6 +59,15 @@ namespace UpperComputer.Services
         private int _programNumber;
         private int _coordinateSystem = 1;
         private bool _usesRapidMoves;
+
+        // The installed program runs from the rotary program buffer: its body is fed by _feeder while it runs.
+        private bool _streamed;
+        private PmacRotaryFeeder _feeder;
+
+        // The rotary buffer of the run going on, from Start until the run has ended.
+        private PmacRotaryBuffer _rotary;
+        private int _refusedLine;
+        private bool _runTimeErrorBefore;
 
         private MotionExecutorState _state = MotionExecutorState.Idle;
         private string _statusMessage = "尚未下载校验";
@@ -78,6 +92,10 @@ namespace UpperComputer.Services
         private bool _stopEscalated;
         private long _stopStartedMs;
         private string _stopReply;
+
+        // Why a streamed run was stopped by the executor itself, as after a run-time error; null when the
+        // operator stopped it.
+        private string _haltReason;
 
         // I190/I290 as they were read before the run, once a motor was switched to 1 for it; null again once
         // they are written back or left to the operator. A motor is written back when its value is not 1.
@@ -133,6 +151,29 @@ namespace UpperComputer.Services
             set;
         } = true;
 
+        /// <summary>
+        /// True: every program runs from the rotary program buffer, its lines entered while it runs, and
+        /// no PROG is written. False: a program goes there only when no PROG can hold it.
+        /// </summary>
+        public bool StreamPrograms
+        {
+            get;
+            set;
+        }
+
+        /// <summary>Words of the rotary program buffer a streamed run is given.</summary>
+        internal int RotaryBufferWords
+        {
+            get;
+            set;
+        } = PmacRotaryBuffer.DefaultWords;
+
+        /// <summary>True when the installed program will run from the rotary program buffer.</summary>
+        internal bool IsStreamed
+        {
+            get { return _streamed; }
+        }
+
         public string StatusMessage
         {
             get { return _statusMessage; }
@@ -143,7 +184,10 @@ namespace UpperComputer.Services
             get { return _statusIsError; }
         }
 
-        /// <summary>Latest listing read while installing, for diagnosing a read-back mismatch.</summary>
+        /// <summary>
+        /// Latest listing read while installing, for diagnosing a read-back mismatch: that of the PROG, or
+        /// that of the rotary buffer when the lines preloaded into it did not list as sent.
+        /// </summary>
         public string LastReadbackText
         {
             get;
@@ -163,7 +207,8 @@ namespace UpperComputer.Services
 
         /// <summary>
         /// Downloads the program and verifies it by read-back. When the PROG holds a different program,
-        /// <paramref name="confirmOverwrite"/> decides whether it may be replaced.
+        /// <paramref name="confirmOverwrite"/> decides whether it may be replaced. A program the PROG
+        /// cannot hold is prepared for the rotary program buffer instead.
         /// </summary>
         public bool Install(MotionPlan plan, string programText, Func<string, bool> confirmOverwrite)
         {
@@ -193,6 +238,8 @@ namespace UpperComputer.Services
 
             _plan = null;
             _programText = null;
+            _feeder = null;
+            _streamed = false;
 
             // A rotary buffer, open or only defined, is what a streamed run leaves when it cannot undo
             // itself. It goes after the gather buffer, which PMAC requires to be deleted first.
@@ -205,6 +252,11 @@ namespace UpperComputer.Services
                     SetStatus(left, true);
                     return false;
                 }
+            }
+
+            if (StreamPrograms)
+            {
+                return InstallStreamed(plan, programText, structure, string.Empty);
             }
 
             ProgramInstallResult result = _installer.Install(programText, false);
@@ -222,6 +274,12 @@ namespace UpperComputer.Services
                 LastReadbackText = result.ReadbackText;
             }
 
+            if (result.DoesNotFit)
+            {
+                // Nothing of the program is in the PROG, so its lines go through a rotary buffer while it runs.
+                return InstallStreamed(plan, programText, structure, result.Message);
+            }
+
             if (result.Success)
             {
                 _plan = plan;
@@ -234,6 +292,61 @@ namespace UpperComputer.Services
 
             SetStatus(result.Message, !result.Success);
             return result.Success;
+        }
+
+        /// <summary>
+        /// Prepares a program to run from the rotary program buffer: its setup header is sent on line, as
+        /// into a PROG, and its body waits for the run, when it is entered and checked before the program
+        /// starts. <paramref name="why"/> says what kept it from a PROG.
+        /// </summary>
+        private bool InstallStreamed(MotionPlan plan, string programText, ProgramStructure structure, string why)
+        {
+            PmacRotaryFeeder feeder = null;
+            string not = structure.IsValid
+                ? PmacRotaryFeeder.Size(structure.Body, RotaryBufferWords, out feeder)
+                : structure.Error;
+            if (not != null)
+            {
+                SetStatus(why.Length == 0 ? not : why + "；" + not, true);
+                return false;
+            }
+
+            for (int i = 0; i < structure.OpenIndex; i++)
+            {
+                string answer;
+                string statement = structure.Statements[i].Text;
+                if (!_service.TrySendCommand(statement, out answer))
+                {
+                    SetStatus(
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "控制器拒绝程序头第 {0} 行「{1}」：{2}",
+                            structure.Statements[i].LineNumber,
+                            statement,
+                            PmacCommandError.Describe(answer)),
+                        true);
+                    return false;
+                }
+            }
+
+            _plan = plan;
+            _programText = programText;
+            _programNumber = structure.ProgramNumber;
+            _coordinateSystem = structure.CoordinateSystem;
+            _usesRapidMoves = HasRapidMoves(plan);
+            _feeder = feeder;
+            _streamed = true;
+            _state = MotionExecutorState.Idle;
+            SetStatus(
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0}：程序头已发送，程序体 {1} 条语句约 {2} 字，运行时经 {3} 字的 rotary 缓冲区边送边跑，启动前在控制器上核对预载的行",
+                    why.Length == 0 ? "已准备流式下发" : "PROG 装不下（" + why + "），改为流式下发",
+                    feeder.LineCount,
+                    feeder.TotalWords,
+                    RotaryBufferWords),
+                false);
+            return true;
         }
 
         /// <summary>True when the controller holds this very program of this very plan.</summary>
@@ -254,6 +367,8 @@ namespace UpperComputer.Services
             // A reconnect may reach different buffer contents, so the program has to be verified again.
             _plan = null;
             _programText = null;
+            _feeder = null;
+            _streamed = false;
         }
 
         /// <summary>
@@ -266,6 +381,10 @@ namespace UpperComputer.Services
             if (IsActive)
             {
                 return null;
+            }
+            if (_streamed)
+            {
+                return StartStreamed();
             }
 
             double xMm;
@@ -302,32 +421,133 @@ namespace UpperComputer.Services
                 return error;
             }
 
-            _tracker = new TrajectoryTracker(_plan.SimulatedTrajectory);
-            _startMs = Now;
-            _pausedTotalMs = 0;
-            _idleSinceMs = null;
-            _readFailures = 0;
-            _stopPhase = StopPhase.None;
-            _stopEscalated = false;
-            _lastIndex = 0;
-            _lastXMm = xMm;
-            _lastYMm = yMm;
-            _earlyStopAfterMs = LongestDwellMs(_plan) + EarlyStopExtraMs;
-            _state = MotionExecutorState.Running;
-            _runStartedAt = DateTime.Now;
-            LastRun = null;
-            SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 运行中", _programNumber), false);
+            EnterRunning(xMm, yMm);
+            SetStatus(RunningStatus(), false);
             RaiseProgress();
             return null;
         }
 
         /// <summary>
+        /// Does what <see cref="Start"/> does for a program of a PROG, with the program entered into the
+        /// rotary buffer first and proven there before it starts. Nothing moves before R.
+        /// </summary>
+        private string StartStreamed()
+        {
+            double xMm;
+            double yMm;
+            string error = CheckReadyToStart(out xMm, out yMm);
+            if (error == null)
+            {
+                error = SelectProgramRapidSpeed();
+            }
+
+            // The rotary buffer takes its words first: PMAC refuses to define one beside a gather buffer.
+            _rotary = new PmacRotaryBuffer(_service, _coordinateSystem, RotaryBufferWords);
+            if (error == null)
+            {
+                error = _rotary.Define();
+            }
+            if (error == null && GatherEnabled)
+            {
+                _gather = new PmacGatherRun();
+                error = _gather.Begin(_service);
+            }
+            if (error == null)
+            {
+                error = _rotary.Open();
+            }
+            if (error == null)
+            {
+                error = Preload();
+            }
+            string answer;
+            if (error == null && !_service.TrySendCommand(Command("R"), out answer))
+            {
+                error = "启动程序失败：" + PmacCommandError.Describe(answer);
+            }
+            if (error != null)
+            {
+                // UndoStreamedStart lets the buffer go, so its listing is kept first.
+                string listing = _rotary != null ? _rotary.LastListing : null;
+                string left = UndoStreamedStart();
+                LastReadbackText = listing;
+                if (left != null)
+                {
+                    error += "；" + left;
+                }
+                SetStatus(error, true);
+                return error;
+            }
+
+            EnterRunning(xMm, yMm);
+            SetStatus(RunningStatus(), false);
+            RaiseProgress();
+            return null;
+        }
+
+        /// <summary>
+        /// Enters what fits of the program and proves that the controller holds it: the lines, their words,
+        /// and for a short program their listing. Also keeps what the coordinate system reported of a
+        /// run-time error, which it does not clear by itself, so one during the run can be told from an old one.
+        /// </summary>
+        private string Preload()
+        {
+            int refused;
+            string failure = _rotary.Fill(_feeder, false, out refused);
+            if (failure != null)
+            {
+                return "预载失败：" + failure;
+            }
+
+            PmacCoordinateStatus status;
+            _runTimeErrorBefore = _rotary.TryReadStatus(out status) && status.RunTimeError;
+            return _rotary.Verify(_feeder);
+        }
+
+        /// <summary>
+        /// Undoes what a start into the rotary buffer did before it failed: the program is ended and the
+        /// buffer closed, the gathering abandoned, the selectors written back, and the buffer deleted, which
+        /// takes no gather buffer to exist. Null, or what is left.
+        /// </summary>
+        private string UndoStreamedStart()
+        {
+            List<string> left = new List<string>();
+            Add(left, EndRotaryProgram());
+            bool answers = PortAnswers;
+            if (_gather != null)
+            {
+                PmacGatherRun gather = _gather;
+                _gather = null;
+                Add(left, gather.Abandon(_service, IsConnected && answers, PortClosedReason));
+            }
+            Add(left, answers ? RestoreRapidSpeedSelect() : LeaveRapidSpeedSelect());
+            Add(left, DeleteRotary());
+            return left.Count == 0 ? null : string.Join("；", left.ToArray());
+        }
+
+        /// <summary>
+        /// False while a rotary buffer may still be open on the port: PMAC then keeps reads and writes as
+        /// program lines, so nothing of the kind may be sent.
+        /// </summary>
+        private static bool PortAnswers
+        {
+            get { return !PmacRotaryBuffer.IsOpenOnPort; }
+        }
+
+        /// <summary>
         /// Reads the motors once and updates progress; ends the run when the program completes, stops early,
-        /// or goes unobserved. While it goes on, the controller's gather buffer is read out.
+        /// or goes unobserved. While it goes on, the controller's gather buffer is read out. While the
+        /// rotary buffer is open, the run is watched through the coordinate system instead
+        /// (<see cref="PollWhileBufferOpen"/>).
         /// </summary>
         public void Poll()
         {
             if (_state != MotionExecutorState.Running || _stopPhase != StopPhase.None)
+            {
+                return;
+            }
+
+            if (_rotary != null && _rotary.IsOpen && PollWhileBufferOpen())
             {
                 return;
             }
@@ -408,6 +628,130 @@ namespace UpperComputer.Services
             }
         }
 
+        /// <summary>
+        /// One poll while the rotary buffer is open. PMAC then keeps position queries as program lines, so
+        /// the run is watched through the status of the coordinate system, the lines the buffer still
+        /// holds, and, when the axes are gathered, the newest sample. True when the buffer is still open;
+        /// false once every line is sent and the buffer is closed, from when the run is watched like any other.
+        /// </summary>
+        private bool PollWhileBufferOpen()
+        {
+            if (!IsConnected)
+            {
+                Finish(MotionExecutorState.Stopped, true, "连接已断开，无法继续监控程序，请现场确认");
+                return true;
+            }
+
+            PmacCoordinateStatus status;
+            if (!_rotary.TryReadStatus(out status))
+            {
+                // Once blind for a second, stop it: the program can neither be fed nor watched.
+                if (++_readFailures >= MaxConsecutiveReadFailures)
+                {
+                    string answer;
+                    _service.TrySendCommand(Command("A"), out answer);
+                    Finish(MotionExecutorState.Stopped, true, "连续读取控制器状态失败，已发送 A 中止，请现场确认");
+                }
+                return true;
+            }
+            _readFailures = 0;
+
+            if (status.RunTimeError && !_runTimeErrorBefore)
+            {
+                int? errorWord = PmacCoordinateStatus.ReadErrorWord(_service, _coordinateSystem);
+                Halt(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "控制器报出运行时错误（错误字 {0}），程序已停止",
+                    errorWord.HasValue
+                        ? errorWord.Value.ToString("X6", CultureInfo.InvariantCulture)
+                        : "读不到"));
+                return true;
+            }
+
+            string failure = _rotary.Fill(_feeder, true, out _refusedLine);
+            if (failure != null)
+            {
+                Halt(failure);
+                return true;
+            }
+
+            if (_feeder.AllSent)
+            {
+                failure = _rotary.Close();
+                if (failure != null)
+                {
+                    Halt(failure);
+                    return true;
+                }
+                SetStatus(RunningStatus(), false);
+                return false;
+            }
+            SetStatus(RunningStatus(), false);
+
+            // The buffer wraps, so it is read out while the run lasts; its newest sample is where the axes are.
+            if (_gather != null)
+            {
+                _gather.Poll(_service);
+                double xMm;
+                double yMm;
+                if (_gather.TryGetLatestPosition(out xMm, out yMm))
+                {
+                    _lastXMm = xMm;
+                    _lastYMm = yMm;
+                    _lastIndex = _tracker.Advance(xMm, yMm, Now - _startMs - _pausedTotalMs);
+                    RaiseProgress();
+                }
+            }
+
+            // The program cannot end while its buffer is open, so a standstill anywhere is a stop before the end.
+            long now = Now;
+            if (!status.InPosition)
+            {
+                _idleSinceMs = null;
+            }
+            else if (!_idleSinceMs.HasValue)
+            {
+                _idleSinceMs = now;
+            }
+            else if (now - _idleSinceMs.Value >= _earlyStopAfterMs)
+            {
+                // The controller halted on a limit, or a line was refused for room and the program ran out of lines.
+                Halt(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "流式下发在送入第 {0} 行后轴不再运动（共 {1} 行）{2}，请在 Pewin32 中查看控制器状态",
+                    _feeder.SentCount,
+                    _feeder.LineCount,
+                    _refusedLine != 0
+                        ? string.Format(CultureInfo.InvariantCulture, "：控制器对第 {0} 行回 ERR006，缓冲区放不下", _refusedLine)
+                        : string.Empty));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Ends a streamed run that cannot go on while its buffer is open. The buffer is closed, and from
+        /// then the program is stopped as by Stop, with the reason; with the buffer still open the axes
+        /// cannot be watched, so the program is aborted at once.
+        /// </summary>
+        private void Halt(string reason)
+        {
+            _haltReason = reason;
+            string left = _rotary.Close();
+            if (left != null)
+            {
+                string answer;
+                _service.TrySendCommand(Command("A"), out answer);
+                Finish(MotionExecutorState.Stopped, true, reason + "；" + left);
+                return;
+            }
+
+            BeginStop();
+            while (!PollStop(Now))
+            {
+                Thread.Sleep(StopPollSleepMs);
+            }
+        }
+
         /// <summary>Feed-holds the running program until Resume.</summary>
         public void Pause()
         {
@@ -425,7 +769,7 @@ namespace UpperComputer.Services
 
             _pauseStartedMs = Now;
             _state = MotionExecutorState.Paused;
-            SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 已暂停", _programNumber), false);
+            SetStatus(string.Format(CultureInfo.InvariantCulture, "{0} 已暂停", ProgramName()), false);
         }
 
         public void Resume()
@@ -445,7 +789,7 @@ namespace UpperComputer.Services
             _pausedTotalMs += Now - _pauseStartedMs;
             _idleSinceMs = null;
             _state = MotionExecutorState.Running;
-            SetStatus(string.Format(CultureInfo.InvariantCulture, "PROG {0} 运行中", _programNumber), false);
+            SetStatus(RunningStatus(), false);
         }
 
         /// <summary>Sends the first stop command and returns; PollStop settles the stop.</summary>
@@ -460,6 +804,13 @@ namespace UpperComputer.Services
             _stopEscalated = false;
             // A quick stop (\) decelerates along the programmed path. A held program is not moving, so it is aborted (A) at once.
             EnterStopPhase(_state == MotionExecutorState.Paused ? StopPhase.Abort : StopPhase.QuickStop);
+
+            // With the rotary buffer open PMAC answers no position, so it is closed for the stop to be watched. The
+            // program runs on to the RETURN that CLOSE appends; a CLOSE that goes unanswered leaves the stop unconfirmed.
+            if (_rotary != null && _rotary.IsOpen)
+            {
+                _rotary.Close();
+            }
         }
 
         /// <summary>Stops the program and returns once the axes are confirmed still, or their stop could not be confirmed.</summary>
@@ -507,12 +858,12 @@ namespace UpperComputer.Services
                         Finish(
                             MotionExecutorState.Stopped,
                             true,
-                            string.Format(
+                            WithHaltReason(string.Format(
                                 CultureInfo.InvariantCulture,
                                 "轴已停止于 ({0:0.00}, {1:0.00}) mm，但结束程序的命令未被接受：{2}",
                                 xMm,
                                 yMm,
-                                PmacCommandError.Describe(_stopReply)),
+                                PmacCommandError.Describe(_stopReply))),
                             true);
                         return true;
                     }
@@ -520,14 +871,14 @@ namespace UpperComputer.Services
 
                 Finish(
                     MotionExecutorState.Stopped,
-                    false,
-                    string.Format(
+                    _haltReason != null,
+                    WithHaltReason(string.Format(
                         CultureInfo.InvariantCulture,
-                        "PROG {0} 已{1}，轴位于 ({2:0.00}, {3:0.00}) mm",
-                        _programNumber,
+                        "{0} 已{1}，轴位于 ({2:0.00}, {3:0.00}) mm",
+                        ProgramName(),
                         _stopEscalated ? "中止" : "停止",
                         xMm,
-                        yMm),
+                        yMm)),
                     true);
                 return true;
             }
@@ -544,9 +895,9 @@ namespace UpperComputer.Services
                 Finish(
                     MotionExecutorState.Stopped,
                     true,
-                    read
+                    WithHaltReason(read
                         ? "未能确认轴已停止：已发送 A 中止，请现场确认"
-                        : "读取不到轴状态：已发送 A 中止，请现场确认");
+                        : "读取不到轴状态：已发送 A 中止，请现场确认"));
                 return true;
             }
             return false;
@@ -711,15 +1062,17 @@ namespace UpperComputer.Services
             {
                 failures.Add("读回值不是运行前的值");
             }
-            return failures.Count == 0 ? null : NotRestoredMessage(before, string.Join("；", failures));
+            return failures.Count == 0 ? null : NotRestoredMessage(before, string.Join("；", failures.ToArray()));
         }
 
-        /// <summary>The run ended without the axes being known still, so the selectors are not written.</summary>
-        private string LeaveRapidSpeedSelect()
+        /// <summary>
+        /// The run ended without the selectors being written back. <paramref name="why"/> says why they were not.
+        /// </summary>
+        private string LeaveRapidSpeedSelect(string why = "轴未确认停止，未写入")
         {
             double[] before = _rapidSpeedSelectBefore;
             _rapidSpeedSelectBefore = null;
-            return before != null ? NotRestoredMessage(before, "轴未确认停止，未写入") : null;
+            return before != null ? NotRestoredMessage(before, why) : null;
         }
 
         private static string NotRestoredMessage(double[] before, string why)
@@ -769,6 +1122,26 @@ namespace UpperComputer.Services
             return read;
         }
 
+        private void EnterRunning(double xMm, double yMm)
+        {
+            _tracker = new TrajectoryTracker(_plan.SimulatedTrajectory);
+            _startMs = Now;
+            _pausedTotalMs = 0;
+            _idleSinceMs = null;
+            _readFailures = 0;
+            _stopPhase = StopPhase.None;
+            _stopEscalated = false;
+            _haltReason = null;
+            _refusedLine = 0;
+            _lastIndex = 0;
+            _lastXMm = xMm;
+            _lastYMm = yMm;
+            _earlyStopAfterMs = LongestDwellMs(_plan) + EarlyStopExtraMs;
+            _state = MotionExecutorState.Running;
+            _runStartedAt = DateTime.Now;
+            LastRun = null;
+        }
+
         private void FinishCompleted(double xMm, double yMm)
         {
             Finish(
@@ -776,8 +1149,8 @@ namespace UpperComputer.Services
                 false,
                 string.Format(
                     CultureInfo.InvariantCulture,
-                    "PROG {0} 运行完成，轴位于 ({1:0.00}, {2:0.00}) mm",
-                    _programNumber,
+                    "{0} 运行完成，轴位于 ({1:0.00}, {2:0.00}) mm",
+                    ProgramName(),
                     xMm,
                     yMm),
                 true);
@@ -793,21 +1166,46 @@ namespace UpperComputer.Services
         {
             _state = finalState;
             _stopPhase = StopPhase.None;
-            string left = axesStill ? RestoreRapidSpeedSelect() : LeaveRapidSpeedSelect();
-            string gatherLeft;
-            LastRun = EndGathering(finalState == MotionExecutorState.Completed, out gatherLeft);
-            if (left == null)
+            _feeder = null;
+
+            // The rotary program is ended and its buffer closed first: while the buffer is open, PMAC would keep
+            // the reads and writes that follow as program lines.
+            List<string> left = new List<string>();
+            Add(left, EndRotaryProgram());
+            bool answers = PortAnswers;
+            Add(left, answers && axesStill ? RestoreRapidSpeedSelect() : LeaveRapidSpeedSelect());
+
+            MachineTrajectoryRecord record = null;
+            if (_gather != null)
             {
-                left = gatherLeft;
+                PmacGatherRun gather = _gather;
+                _gather = null;
+                string gatherLeft = null;
+                if (answers)
+                {
+                    record = gather.Finish(
+                        _service,
+                        _plan,
+                        _streamed ? 0 : _programNumber,
+                        _streamed,
+                        _runStartedAt,
+                        finalState == MotionExecutorState.Completed,
+                        out gatherLeft);
+                }
+                else
+                {
+                    gatherLeft = gather.Abandon(_service, false, PortClosedReason);
+                }
+                Add(left, gatherLeft);
             }
-            else if (gatherLeft != null)
-            {
-                left += "；" + gatherLeft;
-            }
-            if (left != null)
+            LastRun = record;
+
+            // PMAC refuses to delete a rotary buffer beside a gather buffer, so this is last.
+            Add(left, DeleteRotary());
+            if (left.Count > 0)
             {
                 isError = true;
-                message += "；" + left;
+                message += "；" + string.Join("；", left.ToArray());
             }
             SetStatus(message, isError);
             RaiseProgress();
@@ -820,25 +1218,53 @@ namespace UpperComputer.Services
         }
 
         /// <summary>
-        /// Reads what the controller gathered and puts its gather settings back while it still answers.
-        /// <paramref name="left"/> names what could not be done; the record is null when it was not read.
+        /// Ends the rotary program and closes its buffer. A comes first: PMAC keeps a rotary program
+        /// executing after its last line and refuses to delete its buffer while it does (Clipper,
+        /// 2026-12-25). After CLOSE the controller answers reads again. Null, or what was not done; nothing
+        /// is sent once the link is gone.
         /// </summary>
-        private MachineTrajectoryRecord EndGathering(bool completedNormally, out string left)
+        private string EndRotaryProgram()
         {
-            left = null;
-            if (_gather == null)
+            if (_rotary == null || !_rotary.IsDefined)
+            {
+                return null;
+            }
+            if (!IsConnected)
             {
                 return null;
             }
 
-            PmacGatherRun gather = _gather;
-            _gather = null;
-            if (!IsConnected)
+            List<string> left = new List<string>();
+            Add(left, _rotary.Abort());
+            Add(left, _rotary.Close());
+            return left.Count == 0 ? null : string.Join("；", left.ToArray());
+        }
+
+        /// <summary>
+        /// Gives the rotary buffer back. Null, or what is left for the next install to undo: nothing can be
+        /// sent once the link is gone or while the buffer is still open.
+        /// </summary>
+        private string DeleteRotary()
+        {
+            PmacRotaryBuffer rotary = _rotary;
+            _rotary = null;
+            if (rotary == null || !rotary.IsDefined)
             {
-                left = gather.Abandon(_service, false);
                 return null;
             }
-            return gather.Finish(_service, _plan, _programNumber, _runStartedAt, completedNormally, out left);
+            if (!IsConnected || rotary.IsOpen)
+            {
+                return "rotary 缓冲区留到下次「下载校验」时删除";
+            }
+            return rotary.Delete();
+        }
+
+        private static void Add(List<string> left, string message)
+        {
+            if (message != null)
+            {
+                left.Add(message);
+            }
         }
 
         private void RaiseProgress()
@@ -865,6 +1291,32 @@ namespace UpperComputer.Services
                 _lastIndex,
                 current,
                 _state));
+        }
+
+        /// <summary>What is running and, for a streamed program whose buffer is still open, how far it has been sent.</summary>
+        private string RunningStatus()
+        {
+            if (!_streamed)
+            {
+                return string.Format(CultureInfo.InvariantCulture, "PROG {0} 运行中", _programNumber);
+            }
+            return _rotary != null && _rotary.IsOpen
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "流式运行中：已送入 {0}/{1} 行",
+                    _feeder.SentCount,
+                    _feeder.LineCount)
+                : "流式程序运行中";
+        }
+
+        private string ProgramName()
+        {
+            return _streamed ? "流式程序" : "PROG " + _programNumber.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private string WithHaltReason(string message)
+        {
+            return _haltReason != null ? _haltReason + "；" + message : message;
         }
 
         private string Command(string suffix)

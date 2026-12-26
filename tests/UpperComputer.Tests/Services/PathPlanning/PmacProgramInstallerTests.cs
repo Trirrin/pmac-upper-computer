@@ -101,6 +101,24 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
+        public void Agree_TakesTheNumbersOfAListingAsSent_WhenTheyDifferOnlyByThePrecisionPMACKeepsThemIn()
+        {
+            // LIST ROTARY of the Clipper, 2026-12-26, for what was sent.
+            const string sent = "PVT484.362X53.2781:25Y47.2746:0PVT242.181X67.2581:7.725Y41.5164:-23.776";
+            const string listed = "PVT484.3619995X53.2781:25Y47.2746:0PVT242.18099976X67.2581:7.725000381Y41.5164:-23.77600098";
+
+            Assert.IsTrue(PmacProgramText.Agree(sent, listed));
+            Assert.IsTrue(PmacProgramText.Agree(sent, sent));
+            Assert.IsTrue(PmacProgramText.Agree(string.Empty, string.Empty));
+            Assert.IsFalse(PmacProgramText.Agree(sent, listed.Replace("X53.2781", "X53.29")), "A position that differs");
+            Assert.IsFalse(PmacProgramText.Agree(sent, listed.Replace(":25Y", ":26Y")), "A velocity that differs");
+            Assert.IsFalse(PmacProgramText.Agree(sent, listed.Replace("PVT242", "LIN242")), "Another word");
+            Assert.IsFalse(PmacProgramText.Agree(sent, listed + "DWE0"), "A statement more");
+            Assert.IsFalse(PmacProgramText.Agree(sent + "DWE0", listed), "A statement missing");
+            Assert.IsFalse(PmacProgramText.Agree("NRMK-1", "NRMK1"));
+        }
+
+        [TestMethod]
         public void WithoutAppendedReturn_DropsOnlyTheReturnThatCloseAppends()
         {
             // Layout of a LIST PROG reply from the Clipper, 2026-12-15: one statement per line, ending with RET.
@@ -184,6 +202,21 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
+        public void FindForeignLines_AndDescribeMismatch_SeePastThePrecisionPMACKeepsNumbersIn()
+        {
+            string body = PmacProgramText.CanonicalBody(PmacProgramText.Parse(Program));
+            string asListed = "ABS\nINC(R)\nFRAX(X,Y)\nLIN\nF25\nX10.4999995Y-2.9999998\nDWE0\nRET\n";
+
+            Assert.IsNull(PmacProgramText.FindForeignLines(body, asListed), "The same statements");
+            CollectionAssert.AreEqual(
+                new[] { "M145" },
+                PmacProgramText.FindForeignLines(body, asListed.Replace("LIN\n", "LIN\nM145\n")));
+            StringAssert.Contains(
+                PmacProgramText.DescribeMismatch(body, "ABSINC(R)FRAX(X,Y)LINF25X10.4999995Y99DWE0", PmacProgramText.Parse(Program).Body),
+                "自第 6 个语句「X 10.5 Y -3」起：应为 …-3DWE0…，实为 …99DWE0…");
+        }
+
+        [TestMethod]
         public void Install_EntersTheStatementsInOrderWithoutCommentsAndReadsThemBack()
         {
             // No PROG 10 yet: the controller refuses the first page with ERR003, which is an empty slot.
@@ -201,12 +234,97 @@ namespace UpperComputer.Tests.Services.PathPlanning
             StringAssert.Contains(result.Message, "已下载");
 
             // The eight stored lines take 13 of the 64 words asked for, so one page holds them all; the page
-            // then repeated from its last line brings nothing more.
-            List<string> expected = new List<string> { "LIST PROG 10,0,64" };
+            // then repeated from its last line brings nothing more. Before anything is entered SIZE says
+            // whether the words of the program fit.
+            List<string> expected = new List<string> { "LIST PROG 10,0,64", "SIZE" };
             expected.AddRange(Statements);
             expected.AddRange(new[] { "LIST PROG 10,0,64", "LIST PROG 10,12,64" });
             CollectionAssert.AreEqual(expected, service.SentCommands);
             CollectionAssert.AreEqual(Body, controller.GetProgram(10).Take(Body.Length).ToArray());
+        }
+
+        [TestMethod]
+        public void Install_WhenTheWordsOfTheProgramExceedTheFreeMemory_IsNotEntered_AndReportedAsNotFitting()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.FreeWords = 20;
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            Assert.IsTrue(result.DoesNotFit);
+            Assert.AreEqual(10, result.ProgramNumber);
+            StringAssert.Contains(result.Message, "7 条语句占 8 字");
+            StringAssert.Contains(result.Message, "只有 20 字空闲内存");
+            CollectionAssert.DoesNotContain(service.SentCommands, "OPEN PROG 10 CLEAR");
+            Assert.IsNull(controller.GetProgram(10));
+        }
+
+        [TestMethod]
+        public void Install_WhenTheProgramCannotBeCounted_LeavesTheRoomToTheController()
+        {
+            // A line with an expression has no known size, so nothing is decided from SIZE.
+            string program = Program.Replace("X 10.5 Y -3", "X(P884+0.5) Y 0");
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.FreeWords = 20;
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(program, false);
+
+            Assert.IsTrue(result.Success, result.Message);
+            CollectionAssert.Contains(service.SentCommands, "OPEN PROG 10 CLEAR");
+        }
+
+        [TestMethod]
+        public void Install_WhenSIZEAnswersNegative_LeavesTheRoomToTheController()
+        {
+            // PMAC reports SIZE negative while a buffer is open, which says nothing of the room for a program.
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            Func<string, string> inner = service.CommandHandler;
+            service.CommandHandler = c => c == "SIZE" ? "-64\r\n" : inner(c);
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsTrue(result.Success, result.Message);
+        }
+
+        [TestMethod]
+        public void Install_WhenTheSlotHoldsAProgramToBeReplaced_CountsItsWordsAsFree()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.SetProgram(10, "DWELL 1", "DWELL 1", "DWELL 1", "DWELL 1", "DWELL 1", "DWELL 1", "DWELL 1", "DWELL 1", "DWELL 1", "DWELL 1");
+            controller.FreeWords = 20;
+
+            // 20 free words are too few for 8, but the ten words of the old program are free once it is replaced.
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, true);
+
+            Assert.IsTrue(result.Success, result.Message);
+            CollectionAssert.AreEqual(Body, controller.GetProgram(10).Take(Body.Length).ToArray());
+        }
+
+        [TestMethod]
+        public void Install_WhenALineIsRefusedForRoom_ReportsThatTheProgramDoesNotFit()
+        {
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            Func<string, string> inner = service.CommandHandler;
+            service.CommandHandler = c => c == "X 10.5 Y -3" ? "\aERR006\r\n" : inner(c);
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsFalse(result.Success);
+            Assert.IsTrue(result.DoesNotFit);
+            StringAssert.Contains(result.Message, "第 15 行");
+            StringAssert.Contains(result.Message, "ERR006");
+            StringAssert.Contains(result.Message, "已清空 PROG 10");
         }
 
         [TestMethod]
@@ -376,7 +494,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             List<string> statements = Statements.Take(12).ToList();
             statements.Add("X 10.5 Y -3");
             // The slot is empty, so one refused page is all the read before the entry.
-            List<string> expected = new List<string> { "LIST PROG 10,0,64" };
+            List<string> expected = new List<string> { "LIST PROG 10,0,64", "SIZE" };
             expected.AddRange(statements);
             expected.AddRange(new[] { "CLOSE", "OPEN PROG 10 CLEAR", "CLOSE" });
             CollectionAssert.AreEqual(expected, service.SentCommands);
@@ -421,6 +539,28 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsFalse(result.SlotOccupied);
             StringAssert.Contains(result.Message, "第 6 个语句");
             StringAssert.Contains(result.ReadbackText, "X99");
+        }
+
+        [TestMethod]
+        public void Install_WhenTheListingReportsANumberAsPMACKeptIt_ReadsTheProgramBackEqual_AndSeesItThereTheNextTime()
+        {
+            // A listing of the Clipper reports numbers within 1e-6 of those sent (2026-12-26); the fake repeats
+            // them as sent, so its listing is rewritten here the way the controller reports them.
+            FakePmacService service = new FakePmacService();
+            FakeStage.SetStage(service, 0, 0);
+            FakePmacController controller = new FakePmacController(service);
+            controller.ListingTransform = listed => listed.Replace("X10.5Y-3", "X10.4999995Y-2.9999998");
+
+            ProgramInstallResult result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsTrue(result.Success, result.Message);
+            service.SentCommands.Clear();
+
+            result = new PmacProgramInstaller(service).Install(Program, false);
+
+            Assert.IsTrue(result.Success, result.Message);
+            Assert.IsFalse(result.SlotOccupied, "The program is there, so the PROG is not reported as taken by another.");
+            CollectionAssert.DoesNotContain(service.SentCommands, "OPEN PROG 10 CLEAR");
         }
 
         [TestMethod]

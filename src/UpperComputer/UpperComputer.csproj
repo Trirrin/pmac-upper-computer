@@ -143,6 +143,7 @@
     <Compile Include="Services\PathPlanning\IStreamingPathPlanner.cs" />
     <Compile Include="Services\PathPlanning\PathPlanningPipeline.cs" />
     <Compile Include="Services\PathPlanning\MachineTrajectoryComparison.cs" />
+    <Compile Include="Services\PathPlanning\PmacCoordinateStatus.cs" />
     <Compile Include="Services\PathPlanning\PmacGatherRun.cs" />
     <Compile Include="Services\PathPlanning\PmacProgramWords.cs" />
     <Compile Include="Services\PathPlanning\PmacRotaryFeeder.cs" />

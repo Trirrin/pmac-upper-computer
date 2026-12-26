@@ -178,12 +178,15 @@ namespace UpperComputer.Tests.Services.PathPlanning
             PmacRotaryFeeder feeder = rig.Open(program.ToArray());
             rig.Service.SentCommands.Clear();
 
-            Assert.IsNull(rig.Buffer.Fill(feeder));
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
 
+            Assert.AreEqual(0, refused);
             // 1 + 2 + 1 + 4 + 1 words, 13 moves of two, then a dwell: the 36 words left of the buffer by its reserve.
             Assert.AreEqual(19, feeder.SentCount);
             Assert.AreEqual(36, feeder.BufferedWords);
             Assert.AreEqual(36, rig.Controller.RotaryWordsInUse(1));
+            Assert.AreEqual(36, feeder.SentWords, "The words sent are what the storage pointer will have moved by.");
             Assert.IsFalse(feeder.AllSent);
             Assert.IsFalse(feeder.CaughtUp);
             Assert.IsNull(feeder.Next(), "The move of four words does not fit, and the line after it is not sent ahead of it.");
@@ -194,24 +197,26 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
-        public void Fill_AfterTheControllerHasRunWhatItWasGiven_ReleasesThoseWords_SeesThatItHadCaughtUp_AndSendsTheRest()
+        public void Fill_AfterTheControllerHasCalculatedWhatItWasGiven_ReleasesThoseWords_SeesThatItHadCaughtUp_AndSendsTheRest()
         {
             Rig rig = new Rig();
             List<string> program = LongerThanTheBuffer();
             PmacRotaryFeeder feeder = rig.Open(program.ToArray());
-            Assert.IsNull(rig.Buffer.Fill(feeder));
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
             Assert.AreEqual(19, feeder.SentCount);
 
-            // The axes have run the 19 lines before the next line reached the controller.
-            rig.Controller.ExecuteRotaryLines(1, 19);
+            // The controller has calculated the 19 lines, long before the axes have run them.
+            rig.Controller.CalculateRotaryLines(1, 19);
             Assert.AreEqual(0, rig.Controller.RotaryWordsInUse(1));
 
-            Assert.IsNull(rig.Buffer.Fill(feeder));
+            Assert.IsNull(rig.Buffer.Fill(feeder, true, out refused));
 
-            Assert.IsTrue(feeder.CaughtUp, "At that PR nothing sent was left to execute, although lines were still to come.");
-            Assert.AreEqual(19, feeder.ExecutedCount);
+            Assert.IsTrue(feeder.CaughtUp, "At that PR nothing sent was left to calculate, although lines were still to come.");
+            Assert.AreEqual(19, feeder.CalculatedCount);
             Assert.IsTrue(feeder.AllSent);
             Assert.AreEqual(5, feeder.BufferedWords);
+            Assert.AreEqual(41, feeder.SentWords);
             CollectionAssert.AreEqual(program.ToArray(), rig.Controller.RotaryLines(1).ToArray());
         }
 
@@ -222,12 +227,51 @@ namespace UpperComputer.Tests.Services.PathPlanning
             PmacRotaryFeeder feeder = rig.Open("ABS", "X 1 Y 2", "DWELL 5", "X 3 Y 4");
             rig.Controller.RejectedStatement = "&1 DWELL 5";
 
-            string failure = rig.Buffer.Fill(feeder);
+            int refused;
+            string failure = rig.Buffer.Fill(feeder, false, out refused);
 
             StringAssert.Contains(failure, "控制器拒绝第 7 行「DWELL 5」");
             StringAssert.Contains(failure, "ERR003");
+            Assert.AreEqual(0, refused);
             Assert.AreEqual(2, feeder.SentCount);
             CollectionAssert.AreEqual(new[] { "ABS", "X 1 Y 2" }, rig.Controller.RotaryLines(1).ToArray());
+        }
+
+        [TestMethod]
+        public void Fill_BeforeTheProgramRuns_WhenALineIsRefusedForRoom_IsAFailure()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "X 1 Y 2", "DWELL 5", "X 3 Y 4");
+            AnswerWith(rig.Service, "&1 DWELL 5", "\aERR006\r\n");
+
+            int refused;
+            string failure = rig.Buffer.Fill(feeder, false, out refused);
+
+            StringAssert.Contains(failure, "控制器拒绝第 7 行「DWELL 5」");
+            StringAssert.Contains(failure, "ERR006");
+            Assert.AreEqual(2, feeder.SentCount, "Nothing had freed words, so the count of words is wrong somewhere.");
+        }
+
+        [TestMethod]
+        public void Fill_WhileTheProgramRuns_WhenALineIsRefusedForRoom_SaysWhich_AndOffersItAgainLater()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "X 1 Y 2", "DWELL 5", "X 3 Y 4");
+            AnswerWith(rig.Service, "&1 DWELL 5", "\aERR006\r\n");
+
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, true, out refused), "While the program runs the words may not be free yet; the line is kept for the next fill.");
+
+            Assert.AreEqual(7, refused, "The line the controller would not take.");
+            Assert.AreEqual(2, feeder.SentCount);
+            CollectionAssert.AreEqual(new[] { "ABS", "X 1 Y 2" }, rig.Controller.RotaryLines(1).ToArray());
+
+            Func<string, string> inner = rig.Service.CommandHandler;
+            rig.Service.CommandHandler = c => c == "&1 DWELL 5" ? string.Empty : inner(c);
+            Assert.IsNull(rig.Buffer.Fill(feeder, true, out refused));
+
+            Assert.AreEqual(0, refused);
+            Assert.IsTrue(feeder.AllSent);
         }
 
         [TestMethod]
@@ -237,7 +281,8 @@ namespace UpperComputer.Tests.Services.PathPlanning
             PmacRotaryFeeder feeder = rig.Open("ABS", "X 1 Y 2");
             AnswerWith(rig.Service, "&1PR", CutReply);
 
-            string failure = rig.Buffer.Fill(feeder);
+            int refused;
+            string failure = rig.Buffer.Fill(feeder, false, out refused);
 
             StringAssert.Contains(failure, "PR");
             Assert.AreEqual(0, feeder.SentCount);
@@ -249,21 +294,22 @@ namespace UpperComputer.Tests.Services.PathPlanning
         {
             Rig rig = new Rig();
             PmacRotaryFeeder feeder = rig.Open("ABS", "X 1 Y 2", "X 3 Y 4", "X 5 Y 6");
-            Assert.IsNull(rig.Buffer.Fill(feeder));
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
             Assert.AreEqual(4, feeder.SentCount);
 
             // Another client's command reaches the port while the buffer is open.
             rig.Service.SendCommand("DWELL 100");
 
-            string failure = rig.Buffer.Fill(feeder);
+            string failure = rig.Buffer.Fill(feeder, true, out refused);
 
-            StringAssert.Contains(failure, "5 行尚未执行");
+            StringAssert.Contains(failure, "5 行尚未计算");
             StringAssert.Contains(failure, "已送入的 4 行");
             Assert.AreEqual(4, feeder.SentCount);
         }
 
         [TestMethod]
-        public void Observe_WhenUnexecutedLinesGrowAgain_ReportsIt()
+        public void Observe_WhenUncalculatedLinesGrowAgain_ReportsIt()
         {
             PmacRotaryFeeder feeder;
             Assert.IsNull(PmacRotaryFeeder.Size(Body("ABS", "X 1 Y 2", "DWELL 5"), BufferWords, out feeder));
@@ -273,7 +319,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             }
 
             Assert.IsNull(feeder.Observe(1));
-            Assert.AreEqual(2, feeder.ExecutedCount);
+            Assert.AreEqual(2, feeder.CalculatedCount);
             Assert.AreEqual(1, feeder.BufferedWords);
             Assert.IsFalse(feeder.CaughtUp);
 
@@ -295,6 +341,70 @@ namespace UpperComputer.Tests.Services.PathPlanning
 
             Assert.IsNull(PmacRotaryFeeder.Size(move, PmacRotaryBuffer.ReserveWords + 4, out feeder));
             Assert.IsNotNull(feeder);
+            Assert.AreEqual(5, feeder.TotalWords);
+
+            // A line no longer than the reserve keeps the preload away from the end of the buffer, whatever the buffer's size.
+            StringBuilder longLine = new StringBuilder("X 1 Y 2");
+            for (int i = 0; i < 70; i++)
+            {
+                longLine.Append(" Z ").Append(i);
+            }
+            not = PmacRotaryFeeder.Size(Body(longLine.ToString()), 1500, out feeder);
+            StringAssert.Contains(not, "占 72 字");
+            Assert.IsNull(feeder);
+        }
+
+        // The Clipper, 2026-12-25: PMAC stores no line in the last word of a buffer, frees the words of a line
+        // once it is calculated, and lets the storage pointer turn over calculated lines.
+        [TestMethod]
+        public void TheBufferTakesNoLineInItsLastWord_FreesWordsOnceCalculated_AndTurnsOverCalculatedLines()
+        {
+            Rig rig = new Rig(20);
+            Assert.IsNull(rig.Buffer.Define());
+            Assert.IsNull(rig.Buffer.Open());
+            string answer;
+            for (int i = 0; i < 19; i++)
+            {
+                Assert.IsTrue(rig.Service.TrySendCommand("&1 DWELL 1000", out answer));
+            }
+
+            Assert.IsFalse(rig.Service.TrySendCommand("&1 DWELL 1000", out answer), "The last word of the buffer takes no line.");
+            StringAssert.Contains(answer, "ERR006");
+            Assert.AreEqual(19, rig.Controller.RotaryPointerWords(), "The pointer stands on the last word.");
+
+            rig.Controller.CalculateRotaryLines(1, 19);
+            Assert.IsTrue(rig.Service.TrySendCommand("&1 DWELL 1000", out answer), "Once calculated, a line no longer holds its words.");
+            Assert.AreEqual(1, rig.Controller.RotaryPointerWords(), "The line went back to the start of the buffer.");
+
+            for (int i = 0; i < 18; i++)
+            {
+                Assert.IsTrue(rig.Service.TrySendCommand("&1 DWELL 1000", out answer));
+            }
+            Assert.IsFalse(rig.Service.TrySendCommand("&1 DWELL 1000", out answer));
+            Assert.AreEqual(19, rig.Controller.RotaryPointerWords());
+            Assert.IsTrue(rig.Service.TrySendCommand("LIST ROTARY", out answer));
+            StringAssert.Contains(answer, "DWE1000");
+        }
+
+        [TestMethod]
+        public void ALineThatDoesNotFitBeforeTheLastWord_IsStoredWholeAtTheStartOfTheBuffer()
+        {
+            Rig rig = new Rig(20);
+            Assert.IsNull(rig.Buffer.Define());
+            Assert.IsNull(rig.Buffer.Open());
+            string answer;
+            for (int i = 0; i < 17; i++)
+            {
+                Assert.IsTrue(rig.Service.TrySendCommand("&1 DWELL 500", out answer));
+            }
+            rig.Controller.CalculateRotaryLines(1, 17);
+
+            // Three words, with two slots left before the last word of the buffer.
+            Assert.IsTrue(rig.Service.TrySendCommand("&1 X 1:2 Y 3", out answer));
+
+            Assert.AreEqual(3, rig.Controller.RotaryPointerWords());
+            Assert.AreEqual(3, rig.Controller.RotaryWordsInUse(1));
+            CollectionAssert.AreEqual(new[] { "X 1:2 Y 3" }, rig.Controller.RotaryLines(1).ToArray(), "The lines before the pointer belong to the turn that is over.");
         }
 
         [TestMethod]
@@ -339,7 +449,8 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsFalse(selectors);
             Assert.IsFalse(limits.FromController);
 
-            Assert.IsNull(rig.Buffer.Fill(feeder));
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
             Assert.AreEqual(1, feeder.SentCount, "The buffer itself is still fed meanwhile.");
 
             Assert.IsNull(rig.Buffer.Close());
@@ -353,18 +464,152 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsTrue(PmacStageTelemetry.ReadSoftLimits(rig.Service).FromController);
         }
 
+        // The Clipper answers &n?? while a rotary buffer is open, and it is then the one report of the coordinate system.
         [TestMethod]
-        public void Close_AppendsTheReturnThatEndsTheProgram_AndLiftsTheGate()
+        public void WhileTheBufferIsOpen_TheStatusOfTheCoordinateSystemIsAnswered_AndNotKeptAsALine()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "DWELL 5");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+
+            PmacCoordinateStatus status;
+            Assert.IsTrue(rig.Buffer.TryReadStatus(out status));
+            Assert.IsFalse(status.RunningProgram);
+            Assert.IsTrue(status.InPosition);
+            Assert.IsTrue(status.RotaryBufferRequest, "Two lines are ahead of what has been calculated.");
+            Assert.IsFalse(status.RunTimeError);
+
+            string ignored;
+            Assert.IsTrue(rig.Service.TrySendCommand("&1R", out ignored));
+            FakeStage.SetMoving(rig.Service, true);
+            Assert.IsTrue(rig.Buffer.TryReadStatus(out status));
+            Assert.IsTrue(status.RunningProgram);
+            Assert.IsFalse(status.InPosition);
+
+            rig.Controller.RuntimeErrorWord = 12;
+            Assert.IsTrue(rig.Buffer.TryReadStatus(out status));
+            Assert.IsTrue(status.RunTimeError);
+            Assert.AreEqual(12, PmacCoordinateStatus.ReadErrorWord(rig.Service, 1));
+
+            string lines;
+            Assert.IsTrue(rig.Service.TrySendCommand("&1PR", out lines));
+            Assert.AreEqual("2", lines.Trim(), "The status queries were answered, not entered.");
+        }
+
+        [TestMethod]
+        public void Verify_BeforeTheProgramStarts_RequiresTheLinesTheirWordsAndTheListingToAgree()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "INC(R)", "NORMAL K-1", "X 1.5 Y 2");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+
+            Assert.IsNull(rig.Buffer.Verify(feeder));
+            rig.Service.SentCommands.Clear();
+
+            Assert.IsNull(rig.Buffer.Verify(feeder));
+            CollectionAssert.AreEqual(new[] { "&1PR", "RHX:$003141,1", "RHY:$003141,1", "LIST ROTARY" }, rig.Service.SentCommands);
+        }
+
+        [TestMethod]
+        public void Verify_WhenAnotherClientsLineWasKept_ReportsIt()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "INC(R)", "NORMAL K-1", "X 1.5 Y 2");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+            rig.Service.SendCommand("DWELL 100");
+
+            string not = rig.Buffer.Verify(feeder);
+
+            StringAssert.Contains(not, "PR 回 5 行，与送入的 4 行不一致");
+        }
+
+        [TestMethod]
+        public void Verify_WhenTheControllerTookOtherWordsThanCounted_ReportsIt()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "INC(R)", "NORMAL K-1", "X 1.5 Y 2");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+            AnswerWith(rig.Service, "RHY:$003141,1", "0107FF\r\n");
+
+            string not = rig.Buffer.Verify(feeder);
+
+            StringAssert.Contains(not, "预载的 4 行在控制器里占");
+            StringAssert.Contains(not, "字数规则与这台控制器不符");
+        }
+
+        [TestMethod]
+        public void Verify_WhenTheListingDiffers_KeepsItForDiagnosis()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "INC(R)", "NORMAL K-1", "X 1.5 Y 2");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+            rig.Controller.RotaryListingTransform = listing => listing.Replace("NRMK-1", "NRMK1");
+
+            string not = rig.Buffer.Verify(feeder);
+
+            StringAssert.Contains(not, "LIST ROTARY 与送入的行不一致");
+            StringAssert.Contains(rig.Buffer.LastListing, "NRMK1");
+        }
+
+        [TestMethod]
+        public void Verify_WhenTheListingReportsNumbersAsPMACKeptThem_Agrees()
+        {
+            // LIST ROTARY of the Clipper, 2026-12-26, for these four lines.
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("PVT 484.362", "X 53.2781:25 Y 47.2746:0", "PVT 242.181", "X 67.2581:7.725 Y 41.5164:-23.776");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+            rig.Controller.RotaryListingTransform = listing => listing
+                .Replace("PVT484.362", "PVT484.3619995")
+                .Replace("PVT242.181", "PVT242.18099976")
+                .Replace("7.725", "7.725000381")
+                .Replace("-23.776", "-23.77600098");
+
+            Assert.IsNull(rig.Buffer.Verify(feeder));
+        }
+
+        [TestMethod]
+        public void Verify_WhenTheListingIsTooLongToComeBackWhole_DoesNotAskForIt()
+        {
+            // 70 PVT points are some 2000 characters of listing: more than one transfer block.
+            Rig rig = new Rig(400);
+            List<string> program = new List<string> { "ABS", "PVT 100" };
+            for (int i = 0; i < 70; i++)
+            {
+                program.Add(string.Format(CultureInfo.InvariantCulture, "X {0:0.####}:12.5 Y {1:0.####}:-7.25", 10 + i * 0.37, 20 + i * 0.61));
+            }
+            PmacRotaryFeeder feeder = rig.Open(program.ToArray());
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+            Assert.IsTrue(feeder.AllSent);
+            rig.Service.SentCommands.Clear();
+
+            Assert.IsNull(rig.Buffer.Verify(feeder));
+
+            CollectionAssert.Contains(rig.Service.SentCommands, "&1PR");
+            CollectionAssert.Contains(rig.Service.SentCommands, "RHY:$003141,1");
+            CollectionAssert.DoesNotContain(rig.Service.SentCommands, "LIST ROTARY");
+        }
+
+        [TestMethod]
+        public void Close_LiftsTheGate_AndLeavesTheLinesAndTheirWordsAsTheyAre()
         {
             Rig rig = new Rig();
             PmacRotaryFeeder feeder = rig.Open("ABS", "X 1 Y 2");
-            Assert.IsNull(rig.Buffer.Fill(feeder));
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
 
             Assert.IsNull(rig.Buffer.Close());
             Assert.IsNull(rig.Buffer.Close(), "Closing again changes nothing.");
 
             Assert.AreEqual("CLOSE", rig.LastCommand);
-            CollectionAssert.AreEqual(new[] { "ABS", "X 1 Y 2", "RETURN" }, rig.Controller.RotaryLines(1).ToArray());
+            CollectionAssert.AreEqual(new[] { "ABS", "X 1 Y 2" }, rig.Controller.RotaryLines(1).ToArray(), "The RETURN that ends the program is not listed and takes no word.");
+            Assert.AreEqual(3, rig.Controller.RotaryPointerWords());
             Assert.IsFalse(rig.Controller.IsRotaryOpen);
             Assert.IsFalse(rig.Buffer.IsOpen);
             Assert.IsFalse(PmacRotaryBuffer.IsOpenOnPort);
@@ -434,6 +679,29 @@ namespace UpperComputer.Tests.Services.PathPlanning
             Assert.IsFalse(rig.Buffer.IsDefined);
         }
 
+        // The Clipper, 2026-12-25: a rotary program is executing until A, through its last line and the
+        // RETURN of a CLOSE, and PMAC refuses to delete its buffer meanwhile.
+        [TestMethod]
+        public void Delete_IsRefusedWhileTheProgramIsStillExecuting_UntilItIsAborted()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "X 1 Y 2", "DWELL 5");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+            Assert.IsNull(rig.Buffer.Close());
+            string ignored;
+            Assert.IsTrue(rig.Service.TrySendCommand("&1R", out ignored));
+            rig.Controller.CalculateRotaryLines(1, 3);
+
+            StringAssert.Contains(rig.Buffer.Delete(), "ERR001");
+            Assert.IsTrue(rig.Buffer.IsDefined);
+
+            Assert.IsNull(rig.Buffer.Abort());
+            Assert.AreEqual("&1A", rig.LastCommand);
+            Assert.IsNull(rig.Buffer.Delete());
+            Assert.AreEqual(0, rig.Controller.RotaryWords(1));
+        }
+
         [TestMethod]
         public void Discard_ClosesAndDeletesWhatWasLeftBehind_AndIsHarmlessWhenThereIsNothing()
         {
@@ -458,6 +726,24 @@ namespace UpperComputer.Tests.Services.PathPlanning
         }
 
         [TestMethod]
+        public void Discard_WhenTheProgramLeftBehindIsStillExecuting_AbortsItBeforeTheBufferIsDeleted()
+        {
+            Rig rig = new Rig();
+            PmacRotaryFeeder feeder = rig.Open("ABS", "DWELL 5");
+            int refused;
+            Assert.IsNull(rig.Buffer.Fill(feeder, false, out refused));
+            Assert.IsNull(rig.Buffer.Close());
+            string ignored;
+            Assert.IsTrue(rig.Service.TrySendCommand("&1R", out ignored));
+            rig.Service.SentCommands.Clear();
+
+            Assert.IsNull(PmacRotaryBuffer.Discard(rig.Service, 1));
+
+            CollectionAssert.AreEqual(new[] { "CLOSE", "&1 DELETE ROT", "&1A", "&1 DELETE ROT" }, rig.Service.SentCommands);
+            Assert.AreEqual(0, rig.Controller.RotaryWords(1));
+        }
+
+        [TestMethod]
         public void AProgramLargerThanTheBufferIsFedWithEveryLineArrivingOnceInOrder_AndTheBufferNeverOverfilled()
         {
             Rig rig = new Rig(200);
@@ -475,27 +761,33 @@ namespace UpperComputer.Tests.Services.PathPlanning
             program.Add("DWELL 0");
             PmacRotaryFeeder feeder = rig.Open(program.ToArray());
 
-            // 1049 words through 200: each poll tops the buffer up, then the axes run on by 0 to 8 lines.
+            // 1049 words through 200: each poll tops the buffer up, then the controller calculates on by 0 to 8 lines.
             int polls = 0;
             int mostWordsHeld = 0;
             while (!feeder.AllSent)
             {
-                Assert.IsNull(rig.Buffer.Fill(feeder));
+                int refused;
+                Assert.IsNull(rig.Buffer.Fill(feeder, true, out refused));
 
                 polls++;
                 int held = rig.Controller.RotaryWordsInUse(1);
                 mostWordsHeld = Math.Max(mostWordsHeld, held);
                 Assert.IsLessThanOrEqualTo(200, held);
                 Assert.AreEqual(feeder.BufferedWords, held, "The controller and the feeder count the same words.");
+                Assert.AreEqual(0, refused, "The count of words never lets a line be refused.");
                 Assert.IsTrue(polls < 1000);
-                rig.Controller.ExecuteRotaryLines(1, polls % 9);
+                rig.Controller.CalculateRotaryLines(1, polls % 9);
             }
 
             Assert.IsGreaterThanOrEqualTo(100, mostWordsHeld, "The buffer is kept as full as its words allow.");
+            Assert.AreEqual(1049, feeder.SentWords, "The program is 1049 words.");
             Assert.IsFalse(feeder.CaughtUp, "The axes never ran out of lines.");
             Assert.IsNull(rig.Buffer.Close());
-            List<string> expected = program.Concat(new[] { "RETURN" }).ToList();
-            CollectionAssert.AreEqual(expected.ToArray(), rig.Controller.RotaryLines(1).ToArray());
+
+            // The buffer turned several times: what it holds is the end of the program, the lines a turn wrote over are gone.
+            List<string> heldLines = rig.Controller.RotaryLines(1).ToList();
+            Assert.IsLessThan(program.Count, heldLines.Count);
+            CollectionAssert.AreEqual(program.Skip(program.Count - heldLines.Count).ToArray(), heldLines.ToArray());
         }
 
         [TestMethod]

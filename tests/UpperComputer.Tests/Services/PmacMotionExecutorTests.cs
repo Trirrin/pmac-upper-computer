@@ -35,6 +35,14 @@ namespace UpperComputer.Tests.Services
             /// <summary>How far the clock lies ahead of the plan's time, as after a hold.</summary>
             public long ClockOffsetMs;
             public PmacMotionExecutor Executor;
+
+            // Statements of the program body once the program streams: the controller then calculates them
+            // as the axes go along the plan, unless the test says it halted.
+            private int _bodyLines;
+            public bool ControllerHalted { get; set; }
+
+            /// <summary>The position of the axes at every progress report made while the rotary buffer was open.</summary>
+            public readonly List<double> ProgressWhileOpen = new List<double>();
             public PathPlanningOptions Options { get; } = new PathPlanningOptions
             {
                 Mapping = new WorkspaceMappingOptions
@@ -62,6 +70,27 @@ namespace UpperComputer.Tests.Services
             public MotionPlan Replan()
             {
                 return PathPlanningPipeline.CreateDefault().Plan(Shapes, StageBounds.DefaultSoftLimits, Options);
+            }
+
+            /// <summary>
+            /// A plan whose program has many lines: a cut along a line, as a PMAC SPLINE1 program of a
+            /// point every 20 ms. The line starts at the origin, so there is no RAPID move.
+            /// </summary>
+            public static Rig CreateSplineRig(double lineMm = 50.0)
+            {
+                Rig rig = Rig.Create(new GeoPoint(0, 0), new GeoPoint(lineMm, 0));
+                rig.Options.StrategyId = "pmac-spline1";
+                rig.Plan = rig.Replan();
+                rig.ProgramText = new PmacProgramEmitter().Emit(rig.Plan, rig.Options.Emit).ProgramText;
+                return rig;
+            }
+
+            /// <summary>From now on the program runs from a rotary buffer of these words, every line entered on line.</summary>
+            public void StreamThrough(int rotaryWords)
+            {
+                Executor.RotaryBufferWords = rotaryWords;
+                Executor.StreamPrograms = true;
+                _bodyLines = PmacProgramText.Parse(ProgramText).Body.Count;
             }
 
             public double TotalTimeMs
@@ -114,8 +143,19 @@ namespace UpperComputer.Tests.Services
                         TrajectorySample sample = SampleAt(GatheredUntilMs);
                         Controller.AddGatheredSample(sample.XMm + offsetXMm, sample.YMm + offsetYMm, sample.XMm, sample.YMm);
                     }
+
+                    // While the buffer is open the controller works through the lines of the program on the plan's schedule.
+                    if (_bodyLines > 0 && Controller.IsRotaryOpen && !ControllerHalted)
+                    {
+                        int due = (int)Math.Min(_bodyLines, Math.Round(_bodyLines * Math.Max(0.0, NowMs - ClockOffsetMs) / TotalTimeMs));
+                        Controller.CalculateRotaryLines(1, Math.Max(0, due - Controller.RotaryLinesCalculated(1)));
+                    }
                 }
                 Executor.Poll();
+                if (Controller.IsRotaryOpen && Progress.Count > 0)
+                {
+                    ProgressWhileOpen.Add(Progress[Progress.Count - 1].CurrentSample.XMm);
+                }
             }
 
             public TrajectorySample SampleAt(double planTimeMs)
@@ -1122,6 +1162,408 @@ namespace UpperComputer.Tests.Services
 
             Assert.IsFalse(rig.Executor.IsInstalled);
             Assert.IsFalse(rig.Executor.IsInstalledFor(rig.Plan, rig.ProgramText));
+        }
+
+        // A streamed run: the program is entered into the rotary program buffer and runs from there.
+
+        /// <summary>The controller as a streamed run should leave it: no rotary buffer, no gather buffer, the gather settings as they were.</summary>
+        private static void AssertNothingLeftInABuffer(Rig rig)
+        {
+            Assert.AreEqual(0, rig.Controller.RotaryWords(1), "The words of the rotary buffer are given back.");
+            Assert.IsFalse(rig.Controller.IsRotaryOpen);
+            Assert.IsFalse(PmacRotaryBuffer.IsOpenOnPort);
+            Assert.IsFalse(rig.Controller.IsGathering);
+            Assert.AreEqual(0, rig.Controller.GatherBufferWords);
+            Assert.AreEqual("$8000A5", rig.Controller.GatherSetting("I5001"));
+            Assert.AreEqual("10", rig.Controller.GatherSetting("I5049"));
+        }
+
+        [TestMethod]
+        public void Install_WhenTheProgCannotHoldTheProgram_StreamsItInstead()
+        {
+            Rig rig = CreateRig();
+            rig.Controller.FreeWords = 20;
+
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+
+            Assert.IsTrue(rig.Executor.IsStreamed);
+            Assert.IsTrue(rig.Executor.IsInstalledFor(rig.Plan, rig.ProgramText));
+            Assert.IsNull(rig.Controller.GetProgram(10), "Nothing was written into the PROG.");
+            Assert.IsFalse(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "PROG 装不下");
+            StringAssert.Contains(rig.Executor.StatusMessage, "改为流式下发");
+            StringAssert.Contains(rig.Executor.StatusMessage, "1500 字");
+
+            // The setup header went on line, as into a PROG; the body waits for the run.
+            ProgramStructure structure = PmacProgramText.Parse(rig.ProgramText);
+            List<string> commands = rig.Service.SentCommands;
+            CollectionAssert.AreEqual(
+                structure.Statements.Take(structure.OpenIndex).Select(s => s.Text).ToArray(),
+                commands.Skip(commands.IndexOf("SIZE") + 1).ToArray());
+            Assert.AreEqual(0, rig.Controller.RotaryWords(1), "Nothing is reserved before the run.");
+        }
+
+        [TestMethod]
+        public void Install_WithStreamingForced_SendsTheHeaderOnLine_AndWritesNoProg()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.StreamPrograms = true;
+
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+
+            Assert.IsTrue(rig.Executor.IsStreamed);
+            Assert.IsNull(rig.Controller.GetProgram(10));
+            Assert.IsFalse(
+                rig.Service.SentCommands.Any(c => c.StartsWith("LIST PROG", StringComparison.Ordinal)),
+                "A streamed program is not read back from a PROG: it is proven in the rotary buffer before it runs.");
+            StringAssert.Contains(rig.Executor.StatusMessage, "已准备流式下发");
+            Assert.IsFalse(rig.Executor.StatusIsError);
+        }
+
+        [TestMethod]
+        public void Install_WithStreamingForced_ForAProgramThatCannotBeCounted_ReportsWhyItCannotStream()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.StreamPrograms = true;
+            string text = rig.ProgramText.Replace("X 110 Y 0", "X(P884+0.5) Y 0");
+            Assert.AreNotEqual(rig.ProgramText, text);
+
+            Assert.IsFalse(rig.Executor.Install(rig.Plan, text, null));
+
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "无法估计");
+            Assert.IsFalse(rig.Executor.IsInstalled);
+        }
+
+        [TestMethod]
+        public void Start_ForAStreamedProgram_TakesTheBufferBeforeTheGather_PreloadsAndProvesIt_AndThenRuns()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.StreamPrograms = true;
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            IReadOnlyList<ProgramStatement> body = PmacProgramText.Parse(rig.ProgramText).Body;
+            rig.Service.SentCommands.Clear();
+
+            Assert.IsNull(rig.Executor.Start(), rig.Executor.StatusMessage);
+
+            List<string> commands = rig.Service.SentCommands;
+            int define = commands.IndexOf("&1 DEFINE ROT 1500");
+            int gather = commands.IndexOf("GATHER");
+            Assert.IsLessThan(define, commands.IndexOf("I190=1"), "The axes are checked and the selectors set before anything is reserved.");
+            Assert.IsLessThan(commands.IndexOf("DEFINE GATHER 4765"), define, "The rotary buffer takes its words first: PMAC refuses to define one beside a gather buffer.");
+            Assert.IsLessThan(commands.IndexOf("&1B0"), gather, "The buffer is opened for entry once the gathering runs.");
+            int open = commands.IndexOf("OPEN ROT");
+            Assert.AreEqual("&1PR", commands[open + 1], "Nothing is entered before PR is asked.");
+            Assert.AreEqual("&1 " + body[0].Text, commands[open + 2]);
+            int run = commands.IndexOf("&1R");
+            Assert.AreEqual("&1 " + body[body.Count - 1].Text, commands[run - 6], "The whole program fits the buffer and is entered before R.");
+            Assert.AreEqual("&1??", commands[run - 5], "What is reported of a run-time error is kept, to tell an old one from a new one.");
+            Assert.AreEqual("&1PR", commands[run - 4], "The lines are proven by PR, by the words of the buffer, and by their listing.");
+            Assert.AreEqual("RHX:$003141,1", commands[run - 3]);
+            Assert.AreEqual("RHY:$003141,1", commands[run - 2]);
+            Assert.AreEqual("LIST ROTARY", commands[run - 1]);
+
+            Assert.IsTrue(rig.Controller.IsRotaryOpen);
+            Assert.IsTrue(rig.Controller.IsRotaryProgramLive(1));
+            Assert.IsTrue(rig.Controller.IsGathering);
+            Assert.AreEqual(MotionExecutorState.Running, rig.Executor.State);
+            StringAssert.Contains(rig.Executor.StatusMessage, "流式运行中");
+
+            rig.RunToTheEnd();
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State, rig.Executor.StatusMessage);
+            Assert.IsFalse(rig.Executor.StatusIsError, rig.Executor.StatusMessage);
+            StringAssert.Contains(rig.Executor.StatusMessage, "流式程序 运行完成");
+            MachineTrajectoryRecord record = rig.Executor.LastRun;
+            Assert.IsNotNull(record, rig.Executor.StatusMessage);
+            Assert.IsTrue(record.IsStreamed);
+            Assert.AreEqual(0, record.ProgramNumber, "PMAC calls the rotary program 0.");
+            Assert.IsTrue(record.CompletedNormally);
+            Assert.IsFalse(record.IsTruncated);
+
+            // The rotary program is ended before its buffer can be deleted, and the buffer after the gather buffer.
+            commands = rig.Service.SentCommands;
+            int abort = commands.IndexOf("&1A");
+            Assert.IsLessThan(commands.IndexOf("DELETE GATHER"), abort, "The rotary program is ended before its buffer can be deleted, and the buffer after the gather buffer.");
+            Assert.AreEqual("&1 DELETE ROT", commands[commands.Count - 1]);
+            AssertNothingLeftInABuffer(rig);
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+        }
+
+        [TestMethod]
+        public void Start_WithGatheringSwitchedOff_ForAStreamedProgram_RunsFromTheBufferAlone()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.StreamPrograms = true;
+            rig.Executor.GatherEnabled = false;
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Service.SentCommands.Clear();
+
+            Assert.IsNull(rig.Executor.Start(), rig.Executor.StatusMessage);
+
+            Assert.IsFalse(rig.Service.SentCommands.Any(c => c.Contains("GATHER") || c.StartsWith("I50", StringComparison.Ordinal)));
+            rig.RunToTheEnd();
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State, rig.Executor.StatusMessage);
+            Assert.IsFalse(rig.Executor.StatusIsError, rig.Executor.StatusMessage);
+            Assert.IsNull(rig.Executor.LastRun);
+            AssertNothingLeftInABuffer(rig);
+        }
+
+        [TestMethod]
+        public void Poll_WhileTheBufferIsOpen_FeedsTheLinesTheControllerHasCalculated_AndAsksNoPosition()
+        {
+            Rig rig = Rig.CreateSplineRig();
+            rig.StreamThrough(100);
+            Assert.IsGreaterThan(100, PmacProgramText.Parse(rig.ProgramText).Body.Count, "The program is longer than the 36 words the buffer leaves for lines.");
+            rig.InstallAndStart();
+            Assert.IsTrue(rig.Service.SentCommands.Contains("&1 DEFINE ROT 100"));
+
+            int closedAtMs = -1;
+            int mostWordsHeld = 0;
+            for (double t = 100; t < rig.TotalTimeMs; t += 100)
+            {
+                if (rig.Controller.IsRotaryOpen)
+                {
+                    rig.Service.ReadQueries.Clear();
+                }
+                rig.AdvanceTo(t);
+                if (rig.Controller.IsRotaryOpen)
+                {
+                    mostWordsHeld = Math.Max(mostWordsHeld, rig.Controller.RotaryWordsInUse(1));
+                    Assert.IsLessThanOrEqualTo(100 - PmacRotaryBuffer.ReserveWords, rig.Controller.RotaryWordsInUse(1), "No more words are held than the feeder allows.");
+                    Assert.IsFalse(
+                        rig.Service.ReadQueries.Any(q => q == "#1P #2P" || q == "M137 M237 M140 M240"),
+                        "While the buffer is open no position is asked for: PMAC would keep the query as a program line.");
+                    StringAssert.Contains(rig.Executor.StatusMessage, "流式运行中：已送入 ");
+                }
+                else if (closedAtMs < 0)
+                {
+                    closedAtMs = (int)t;
+                }
+            }
+            rig.AdvanceTo(rig.TotalTimeMs + 200);
+
+            Assert.AreEqual(MotionExecutorState.Completed, rig.Executor.State, rig.Executor.StatusMessage);
+            Assert.IsFalse(rig.Executor.StatusIsError, rig.Executor.StatusMessage);
+            Assert.IsGreaterThan((int)(rig.TotalTimeMs / 2), closedAtMs, "The buffer stays open until the last lines are sent, well into the run.");
+            Assert.IsGreaterThanOrEqualTo(30, mostWordsHeld, "The buffer is kept as full as its words allow.");
+
+            // With no position to be had, the marker followed the newest sample the controller gathered.
+            Assert.IsGreaterThan(0, rig.ProgressWhileOpen.Count);
+            Assert.IsTrue(rig.ProgressWhileOpen.Any(x => x > 1.0 && x < 45.0), "The marker moved along the line while the buffer was open.");
+            for (int i = 1; i < rig.ProgressWhileOpen.Count; i++)
+            {
+                Assert.IsGreaterThanOrEqualTo(rig.ProgressWhileOpen[i - 1] - 1e-9, rig.ProgressWhileOpen[i], "The marker does not go backwards.");
+            }
+
+            MachineTrajectoryRecord record = rig.Executor.LastRun;
+            Assert.IsNotNull(record, rig.Executor.StatusMessage);
+            Assert.IsTrue(record.IsStreamed);
+            Assert.IsTrue(record.CompletedNormally);
+            Assert.IsFalse(record.IsTruncated);
+            Assert.AreEqual(50.0, record.Samples[record.Samples.Count - 1].XMm, 1e-6);
+            AssertNothingLeftInABuffer(rig);
+        }
+
+        [TestMethod]
+        public void Stop_WhileTheBufferIsOpen_ClosesItFirst_AndThenStopsAsForAnyProgram()
+        {
+            Rig rig = Rig.CreateSplineRig();
+            rig.StreamThrough(100);
+            rig.InstallAndStart();
+            rig.AdvanceTo(500);
+            Assert.IsTrue(rig.Controller.IsRotaryOpen);
+            FakeStage.SetMoving(rig.Service, true);
+
+            rig.Executor.BeginStop();
+
+            // With the buffer open PMAC answers no position; closed, the stop can be watched.
+            List<string> commands = rig.Service.SentCommands;
+            Assert.AreEqual("CLOSE", commands[commands.Count - 1]);
+            Assert.AreEqual("&1\\", commands[commands.Count - 2]);
+            Assert.IsFalse(rig.Controller.IsRotaryOpen);
+            Assert.IsFalse(PmacRotaryBuffer.IsOpenOnPort);
+
+            FakeStage.SetMoving(rig.Service, false);
+            rig.NowMs += 100;
+            Assert.IsTrue(rig.Executor.PollStop(rig.NowMs));
+
+            Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
+            Assert.IsFalse(rig.Executor.StatusIsError, rig.Executor.StatusMessage);
+            StringAssert.Contains(rig.Executor.StatusMessage, "流式程序 已停止");
+            AssertNothingLeftInABuffer(rig);
+        }
+
+        [TestMethod]
+        public void PauseAndResume_WhileTheBufferIsOpen_HoldAndReleaseTheProgram()
+        {
+            Rig rig = Rig.CreateSplineRig();
+            rig.StreamThrough(100);
+            rig.InstallAndStart();
+            rig.AdvanceTo(400);
+
+            rig.Executor.Pause();
+
+            Assert.AreEqual(MotionExecutorState.Paused, rig.Executor.State);
+            Assert.AreEqual("&1H", rig.LastCommand);
+            Assert.IsTrue(rig.Controller.IsRotaryOpen);
+
+            rig.NowMs += 60000;
+            rig.Executor.Poll();
+            Assert.AreEqual(MotionExecutorState.Paused, rig.Executor.State);
+
+            rig.Executor.Resume();
+
+            Assert.AreEqual(MotionExecutorState.Running, rig.Executor.State);
+            Assert.AreEqual("&1R", rig.LastCommand);
+            StringAssert.Contains(rig.Executor.StatusMessage, "流式运行中");
+        }
+
+        [TestMethod]
+        public void Poll_WhenTheControllerReportsARunTimeError_EndsTheRunWithTheErrorWord()
+        {
+            Rig rig = Rig.CreateSplineRig();
+            rig.StreamThrough(100);
+            rig.InstallAndStart();
+            rig.AdvanceTo(400);
+
+            // The coordinate system has stopped the program on an error.
+            rig.Controller.RuntimeErrorWord = 0x0C;
+            FakeStage.SetMoving(rig.Service, false);
+            rig.NowMs += 100;
+            rig.Poll();
+
+            Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "运行时错误（错误字 00000C）");
+            StringAssert.Contains(rig.Executor.StatusMessage, "已停止");
+            CollectionAssert.Contains(rig.Service.SentCommands, "&1A");
+            AssertNothingLeftInABuffer(rig);
+        }
+
+        [TestMethod]
+        public void Poll_WhenTheAxesStandStillWhileTheBufferIsOpen_ReportsWhereTheProgramStopped()
+        {
+            Rig rig = Rig.CreateSplineRig();
+            rig.StreamThrough(100);
+            rig.InstallAndStart();
+            rig.AdvanceTo(400);
+
+            // The controller halts here: the axes report in position and no more lines are calculated.
+            rig.ControllerHalted = true;
+            FakeStage.SetMoving(rig.Service, false);
+            for (int i = 0; i < 15; i++)
+            {
+                rig.NowMs += 100;
+                rig.Poll();
+            }
+            Assert.AreEqual(MotionExecutorState.Running, rig.Executor.State);
+
+            rig.NowMs += 100;
+            rig.Poll();
+
+            Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "流式下发在送入第 ");
+            StringAssert.Contains(rig.Executor.StatusMessage, "行后轴不再运动");
+            AssertNothingLeftInABuffer(rig);
+        }
+
+        [TestMethod]
+        public void Start_WhenThePreloadDoesNotVerify_LeavesTheControllerAsItWasFound_AndDoesNotRun()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.StreamPrograms = true;
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Controller.RotaryListingTransform = listing => listing + "DWELL 9\n";
+            rig.Service.SentCommands.Clear();
+
+            string error = rig.Executor.Start();
+
+            Assert.IsNotNull(error);
+            StringAssert.Contains(error, "LIST ROTARY 与送入的行不一致");
+            StringAssert.Contains(rig.Executor.LastReadbackText, "DWELL 9", "The listing that did not agree is kept for the tooltip.");
+            Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
+            Assert.IsFalse(rig.Service.SentCommands.Contains("&1R"));
+            Assert.IsFalse(rig.Controller.IsRotaryProgramLive(1));
+            AssertNothingLeftInABuffer(rig);
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+        }
+
+        [TestMethod]
+        public void Start_WhenARotaryBufferCannotBeDefined_SaysSo_AndHasNothingToUndo()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.StreamPrograms = true;
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            string ignored;
+            Assert.IsTrue(rig.Service.TrySendCommand("DEFINE GATHER 100", out ignored));
+            rig.Service.SentCommands.Clear();
+
+            string error = rig.Executor.Start();
+
+            Assert.IsNotNull(error);
+            StringAssert.Contains(error, "&1 DEFINE ROT 1500");
+            StringAssert.Contains(error, "ERR003");
+            Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
+            Assert.IsFalse(rig.Service.SentCommands.Contains("&1R"));
+            Assert.IsFalse(rig.Controller.IsRotaryOpen);
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+        }
+
+        [TestMethod]
+        public void Start_WhenTheProgramCannotBeStarted_EndsTheGatheringAndDeletesTheBuffer()
+        {
+            Rig rig = CreateRig();
+            rig.Executor.StreamPrograms = true;
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+            rig.Service.RejectedCommands.Add("&1R");
+
+            string error = rig.Executor.Start();
+
+            Assert.IsNotNull(error);
+            StringAssert.Contains(error, "启动程序失败");
+            Assert.IsFalse(error.Contains("未还原"), error);
+            Assert.AreEqual(MotionExecutorState.Idle, rig.Executor.State);
+            Assert.IsFalse(rig.Controller.IsRotaryProgramLive(1));
+            AssertNothingLeftInABuffer(rig);
+            Assert.AreEqual("0 0", rig.RapidSpeedSelect);
+        }
+
+        [TestMethod]
+        public void Poll_AfterADisconnect_WhileTheBufferIsOpen_LeavesTheBufferForTheNextInstall()
+        {
+            Rig rig = Rig.CreateSplineRig();
+            rig.StreamThrough(100);
+            rig.InstallAndStart();
+            rig.AdvanceTo(400);
+
+            rig.Service.IsConnected = false;
+            rig.Executor.Poll();
+
+            Assert.AreEqual(MotionExecutorState.Stopped, rig.Executor.State);
+            Assert.IsTrue(rig.Executor.StatusIsError);
+            StringAssert.Contains(rig.Executor.StatusMessage, "连接已断开");
+            StringAssert.Contains(rig.Executor.StatusMessage, "采集设置未还原");
+            StringAssert.Contains(rig.Executor.StatusMessage, "rotary 缓冲区留到下次");
+            Assert.IsNull(rig.Executor.LastRun);
+
+            // Whether the controller closed the buffer when the link dropped is not known, so nothing is asked of it.
+            Assert.IsTrue(PmacRotaryBuffer.IsOpenOnPort);
+            Assert.IsNull(rig.Service.GetStatus().PosX);
+            Assert.AreEqual(100, rig.Controller.RotaryWords(1), "The words stay taken until the controller is reached again.");
+
+            rig.Service.IsConnected = true;
+            Assert.IsTrue(rig.Executor.Install(rig.Plan, rig.ProgramText, null), rig.Executor.StatusMessage);
+
+            Assert.AreEqual(0, rig.Controller.RotaryWords(1));
+            Assert.IsFalse(PmacRotaryBuffer.IsOpenOnPort);
+            Assert.IsNotNull(rig.Service.GetStatus().PosX);
+            List<string> commands = rig.Service.SentCommands;
+            int abort = commands.IndexOf("&1A");
+            Assert.AreEqual("&1 DELETE ROT", commands[abort - 1], "PMAC refused to delete the buffer of the program still executing.");
+            Assert.AreEqual("&1 DELETE ROT", commands[abort + 1]);
         }
     }
 }

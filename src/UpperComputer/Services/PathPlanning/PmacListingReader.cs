@@ -31,7 +31,18 @@ namespace UpperComputer.Services.PathPlanning
         /// </summary>
         internal static string Read(IPmacService service, int programNumber, out string listed)
         {
+            int lastAddress;
+            return Read(service, programNumber, out listed, out lastAddress);
+        }
+
+        /// <summary>
+        /// As the other <see cref="Read"/>, and <paramref name="lastAddress"/> is the word address of the
+        /// last line of the PROG: 0 when it is empty, else a lower bound of the words it takes.
+        /// </summary>
+        internal static string Read(IPmacService service, int programNumber, out string listed, out int lastAddress)
+        {
             listed = string.Empty;
+            lastAddress = 0;
             List<string> lines = new List<string>();
             int start = 0;
             int pageNumber = 0;
@@ -77,12 +88,13 @@ namespace UpperComputer.Services.PathPlanning
                     lines.Add(page[i].Text);
                 }
 
+                lastAddress = page[page.Count - 1].Address;
                 if (page.Count == 1)
                 {
                     // Nothing follows the line the page began with, so the program ends there.
                     break;
                 }
-                start = page[page.Count - 1].Address;
+                start = lastAddress;
             }
 
             listed = lines.Count == 0 ? string.Empty : string.Join("\n", lines.ToArray()) + "\n";
