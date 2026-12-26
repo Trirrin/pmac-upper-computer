@@ -23,9 +23,30 @@ namespace UpperComputer.Tests.Services
             return samples.ToArray();
         }
 
+        // x runs 0..10 cutting, then back 9..0 by a RAPID move on a line 0.02 mm beside it, as the last
+        // traverse of dp-stool.dxf runs along a contour; one sample per 100 ms.
+        private static TrajectorySample[] CutOutAndRapidBack()
+        {
+            List<TrajectorySample> samples = new List<TrajectorySample>();
+            for (int i = 0; i <= 10; i++)
+            {
+                samples.Add(Sample(i * 100.0, i, 0.0, false));
+            }
+            for (int i = 9; i >= 0; i--)
+            {
+                samples.Add(Sample((20 - i) * 100.0, i, 0.02, true));
+            }
+            return samples.ToArray();
+        }
+
         private static TrajectorySample Sample(double timeMs, int xmm)
         {
-            return new TrajectorySample(timeMs, xmm, 0, 0, 0, 0, false, -1);
+            return Sample(timeMs, xmm, 0.0, false);
+        }
+
+        private static TrajectorySample Sample(double timeMs, double xmm, double ymm, bool isRapid)
+        {
+            return new TrajectorySample(timeMs, xmm, ymm, 0, 0, 0, isRapid, -1);
         }
 
         [TestMethod]
@@ -67,6 +88,46 @@ namespace UpperComputer.Tests.Services
             Assert.AreEqual(0, tracker.Advance(0, 0, 5000));
             Assert.AreEqual(10, tracker.Advance(10, 0, 5000));
             Assert.AreEqual(20, tracker.Advance(0, 0, 5000));
+        }
+
+        [TestMethod]
+        public void Advance_KeepsToThePassTheAxesAreOn_WhenALaterRapidRunsBesideIt()
+        {
+            TrajectoryTracker tracker = new TrajectoryTracker(CutOutAndRapidBack());
+
+            // The axes cut out along the line, 0.1 mm beside it: nearer to the RAPID move that comes back
+            // along it than to the samples of the cutting pass, for all that the time gate can tell.
+            Assert.AreEqual(0, tracker.Advance(0, 0, 0));
+            for (int i = 1; i <= 5; i++)
+            {
+                Assert.AreEqual(i, tracker.Advance(i + 0.2, 0.1, 5000), "The axes are on the cutting pass.");
+            }
+
+            // The axes stand still: the match waits with them.
+            Assert.AreEqual(5, tracker.Advance(5.2, 0.1, 30000));
+            for (int i = 6; i <= 10; i++)
+            {
+                Assert.AreEqual(i, tracker.Advance(i + 0.2, 0.1, 30000), "The axes are on the cutting pass.");
+            }
+
+            // The axes come back by the RAPID move.
+            Assert.AreEqual(11, tracker.Advance(9, 0.02, 31000));
+            Assert.AreEqual(15, tracker.Advance(5, 0.02, 32000));
+            Assert.AreEqual(20, tracker.Advance(0, 0.02, 33000));
+        }
+
+        [TestMethod]
+        public void Advance_WhenSamplesWereLost_LetsThePlanAdvanceAsFarAsTheAxesTravelled()
+        {
+            TrajectoryTracker tracker = new TrajectoryTracker(CutOutAndRapidBack());
+
+            Assert.AreEqual(0, tracker.Advance(0, 0, 0));
+
+            // Nothing was read for 900 ms, while the axes cut on to the end of the line.
+            Assert.AreEqual(10, tracker.Advance(10, 0, 900));
+
+            // Nor for a second, while they came back by the RAPID move.
+            Assert.AreEqual(20, tracker.Advance(0, 0.02, 1900));
         }
     }
 }
