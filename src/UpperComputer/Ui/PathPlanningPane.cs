@@ -12,8 +12,13 @@ using UpperComputer.Services.PathPlanning;
 
 namespace UpperComputer.Ui
 {
-    /// <summary>Modeless path-planning, multi-strategy comparison, simulation, and ASCII .pmc export workbench.</summary>
-    public sealed class PathPlanningForm : Form
+    /// <summary>
+    /// Path-planning, multi-strategy comparison, simulation, and ASCII .pmc export workbench. Lives inside
+    /// the main window around the shared drawing canvas: the centre area (<see cref="CanvasHost"/>) takes
+    /// the canvas, and the stage limits, the planned and measured paths, and the tool are drawn by the
+    /// canvas from the overlay state (<see cref="Overlay"/>).
+    /// </summary>
+    public sealed class PathPlanningPane : UserControl
     {
         private const int AutoReplanShapeThreshold = 500;
         private const int DefaultProgramNumber = 10;
@@ -85,7 +90,8 @@ namespace UpperComputer.Ui
 
         // Right tab controls
         private TabControl _tabs;
-        private PathViewportControl _viewport;
+        private Panel _canvasHost;
+        private PathOverlay _overlay;
         private Button _btnInstall;
         private Button _btnMachineRun;
         private Button _btnMachineStop;
@@ -162,7 +168,7 @@ namespace UpperComputer.Ui
         /// <paramref name="clockMs"/> is the clock the machine executor measures a run with; tests supply
         /// one they control.
         /// </summary>
-        public PathPlanningForm(
+        public PathPlanningPane(
             Func<IReadOnlyList<GeoShape>> shapesProvider,
             IPmacService service,
             CanvasPanel canvas = null,
@@ -180,13 +186,7 @@ namespace UpperComputer.Ui
             _confirmOverwrite = confirmOverwrite ?? ConfirmOverwriteWithDialog;
             _machineSettingsPath = machineSettingsPath ?? MachineSettingsStore.DefaultFilePath;
 
-            Text = "路径规划与仿真 - XY 工作台";
             Font = new Font("微软雅黑", 9f);
-            ClientSize = new Size(1100, 680);
-            MinimumSize = new Size(880, 560);
-            StartPosition = FormStartPosition.CenterParent;
-            ShowInTaskbar = false;
-            KeyPreview = true;
 
             _playbackTimer = new Timer { Interval = 33 };
             _playbackTimer.Tick += PlaybackTimer_Tick;
@@ -221,6 +221,10 @@ namespace UpperComputer.Ui
             if (_canvas != null)
             {
                 _canvas.ShapesChanged += Canvas_ShapesChanged;
+                // The canvas paints the overlay; repaint it on every update.
+                _overlay.Changed += delegate { _canvas.Invalidate(); };
+                _canvas.SetPlanOverlay(_overlay);
+                UpdateStageOrientation();
             }
 
             Replan();
@@ -253,7 +257,17 @@ namespace UpperComputer.Ui
         // Internal accessors for headless WinForms unit tests.
         internal MotionPlan CurrentPlan { get { return _currentPlan; } }
         internal IReadOnlyList<StrategyComparisonRow> ComparisonRows { get { return _comparisonRows; } }
-        internal PathViewportControl Viewport { get { return _viewport; } }
+        /// <summary>The state the shared canvas draws as an overlay: stage limits, paths, and the tool.</summary>
+        internal PathOverlay Overlay { get { return _overlay; } }
+
+        /// <summary>
+        /// The axes' position as last read from the controller; null while disconnected. The canvas shows
+        /// it as the tool whenever neither the controller nor the simulation moves the tool along the plan.
+        /// </summary>
+        public void SetLivePosition(double? xMm, double? yMm)
+        {
+            _overlay.LivePosition = xMm.HasValue && yMm.HasValue ? new GeoPoint(xMm.Value, yMm.Value) : null;
+        }
         internal ProfileChartControl ProfileChart { get { return _chart; } }
         internal Button ExportPmcButton { get { return _btnExportPmc; } }
         internal Button InstallButton { get { return _btnInstall; } }
@@ -316,9 +330,9 @@ namespace UpperComputer.Ui
             _currentEmit = _emitter.Emit(_currentPlan, options.Emit);
 
             _executor.Load(_currentPlan);
-            _viewport.SoftLimits = _activeBounds;
-            _viewport.Plan = _currentPlan;
-            _viewport.CurrentSample = _executor.GetCurrentSample();
+            _overlay.SoftLimits = _activeBounds;
+            _overlay.Plan = _currentPlan;
+            _overlay.CurrentSample = _executor.GetCurrentSample();
 
             _chart.Plan = _currentPlan;
             _chart.CurrentTimeMs = 0.0;
@@ -390,7 +404,10 @@ namespace UpperComputer.Ui
                 BackColor = SystemColors.Control
             };
 
-            _tabs = new TabControl { Dock = DockStyle.Fill };
+            // The host takes the shared canvas, so editing and planning happen on the same one.
+            _canvasHost = new Panel { Dock = DockStyle.Fill, BackColor = SystemColors.Control };
+
+            _tabs = new TabControl { Dock = DockStyle.Bottom, Height = 264 };
             TabPage tabSim = new TabPage("工作台仿真");
             TabPage tabCompare = new TabPage("策略对比");
             TabPage tabCode = new TabPage("PMAC 代码");
@@ -405,11 +422,18 @@ namespace UpperComputer.Ui
             _tabs.TabPages.Add(tabCompare);
             _tabs.TabPages.Add(tabCode);
             _tabs.TabPages.Add(tabMeasured);
+            rightPanel.Controls.Add(_canvasHost);
             rightPanel.Controls.Add(_tabs);
 
             Controls.Add(rightPanel);
             Controls.Add(_leftPanel);
             Controls.Add(bottomStatus);
+        }
+
+        /// <summary>Dock area the host places the shared <see cref="CanvasPanel"/> into.</summary>
+        internal Panel CanvasHost
+        {
+            get { return _canvasHost; }
         }
 
         private void BuildLeftControls(Panel leftPanel, MachineSettingsLoadResult saved)
@@ -673,8 +697,19 @@ namespace UpperComputer.Ui
                 return;
             }
 
+            UpdateStageOrientation();
             Replan();
             SaveMachineSettings();
+        }
+
+        // A plan says itself which way up the drawing goes on the stage; with none the canvas has only
+        // the machine's Y direction to go by.
+        private void UpdateStageOrientation()
+        {
+            if (_canvas != null)
+            {
+                _canvas.StageFlipsY = _chkInvertY.Checked;
+            }
         }
 
         private MachineSettings ReadMachineSettings()
@@ -697,6 +732,7 @@ namespace UpperComputer.Ui
             SetNumeric(_numTa, settings.AccelTimeMs);
             SetNumeric(_numTs, settings.SCurveTimeMs);
             SetNumeric(_numSegmentation, settings.SegmentationTimeMs);
+            UpdateStageOrientation();
         }
 
         private static void SetNumeric(NumericUpDown input, double value)
@@ -855,9 +891,9 @@ namespace UpperComputer.Ui
                 _trkTimeline.Width = Math.Max(80, lblMult.Left - _trkTimeline.Left - 8);
             };
 
-            _viewport = new PathViewportControl { Dock = DockStyle.Fill };
+            // The overlay is state only, not a control: the shared canvas paints it.
+            _overlay = new PathOverlay();
 
-            tab.Controls.Add(_viewport);
             tab.Controls.Add(playbackBar);
             tab.Controls.Add(BuildMachineBar());
             tab.Controls.Add(chartPanel);
@@ -1184,7 +1220,7 @@ namespace UpperComputer.Ui
         private void RefreshSoftLimits()
         {
             _activeBounds = PmacStageTelemetry.ReadSoftLimits(_service);
-            _viewport.SoftLimits = _activeBounds;
+            _overlay.SoftLimits = _activeBounds;
             string source = _activeBounds.FromController ? "板卡" : "默认";
             _lblBoundsSummary.Text = string.Format(
                 CultureInfo.InvariantCulture,
@@ -1498,10 +1534,16 @@ namespace UpperComputer.Ui
             }
         }
 
+        /// <summary>Dialogs take the top-level form as their owner; embedded in the main window this is the host.</summary>
+        private IWin32Window DialogOwner
+        {
+            get { return FindForm() ?? (IWin32Window)this; }
+        }
+
         private bool ConfirmOverwriteWithDialog(string message)
         {
             return MessageBox.Show(
-                this,
+                DialogOwner,
                 message + "\r\n控制器中的程序会被当前规划替换，且只写入 RAM，除非另行 SAVE。",
                 "覆盖控制器程序",
                 MessageBoxButtons.YesNo,
@@ -1528,6 +1570,7 @@ namespace UpperComputer.Ui
             _btnResetPlay.Enabled = !active;
             _trkTimeline.Enabled = !active;
             _cmbSpeedMult.Enabled = !active;
+            SyncMarkerSource();
 
             ShowMachineStatus(!current && _machine.IsInstalled);
 
@@ -1635,14 +1678,14 @@ namespace UpperComputer.Ui
         {
             if (!_chkOverlaySelected.Checked || _gridCompare.SelectedRows.Count == 0)
             {
-                _viewport.ComparisonPlan = null;
+                _overlay.ComparisonPlan = null;
                 return;
             }
             int idx = _gridCompare.SelectedRows[0].Index;
             if (idx >= 0 && idx < _comparisonRows.Count)
             {
                 MotionPlan candidate = _comparisonRows[idx].Plan;
-                _viewport.ComparisonPlan = (_currentPlan != null && candidate.StrategyId == _currentPlan.StrategyId)
+                _overlay.ComparisonPlan = (_currentPlan != null && candidate.StrategyId == _currentPlan.StrategyId)
                     ? null
                     : candidate;
             }
@@ -1697,7 +1740,7 @@ namespace UpperComputer.Ui
 
         private void Executor_ProgressChanged(MotionExecutionProgress progress)
         {
-            _viewport.CurrentSample = progress.CurrentSample;
+            _overlay.CurrentSample = progress.CurrentSample;
             _chart.CurrentTimeMs = progress.CurrentTimeMs;
             SyncTimelineControls(progress.CurrentTimeMs, progress.TotalTimeMs, progress.CurrentSample);
         }
@@ -1854,7 +1897,7 @@ namespace UpperComputer.Ui
         {
             MachineTrajectoryRecord record = _machineReport != null ? _machineReport.Record : null;
             bool shown = _chkOverlayMeasured.Checked && record != null && ReferenceEquals(record.Plan, _currentPlan);
-            _viewport.MeasuredTrajectory = shown ? record.Samples : null;
+            _overlay.MeasuredTrajectory = shown ? record.Samples : null;
         }
 
         private void BtnExportMachineCsv_Click(object sender, EventArgs e)
@@ -1874,7 +1917,7 @@ namespace UpperComputer.Ui
                     "machine_{0}_{1:yyyyMMdd_HHmmss}.csv",
                     record.Plan.StrategyId,
                     record.StartedAt);
-                if (dlg.ShowDialog(this) != DialogResult.OK)
+                if (dlg.ShowDialog(DialogOwner) != DialogResult.OK)
                 {
                     return;
                 }
@@ -1908,6 +1951,19 @@ namespace UpperComputer.Ui
         private void UpdatePlayButtonText()
         {
             _btnPlayPause.Text = _executor.State == MotionExecutorState.Running ? "暂停" : "播放";
+            SyncMarkerSource();
+        }
+
+        /// <summary>
+        /// The tool marker follows the axes read from the controller as soon as nothing moves the tool along
+        /// the plan; while the controller runs the program or the simulation plays, it follows that instead.
+        /// </summary>
+        private void SyncMarkerSource()
+        {
+            bool planMovesTheTool = _machine.IsActive
+                || _executor.State == MotionExecutorState.Running
+                || _executor.State == MotionExecutorState.Paused;
+            _overlay.FollowLivePosition = !planMovesTheTool;
         }
 
         private void StopPlaybackTimer()
@@ -1933,7 +1989,7 @@ namespace UpperComputer.Ui
                 dlg.Title = "导出 Turbo PMAC 运动程序";
                 dlg.Filter = "PMAC 运动程序|*.pmc|所有文件|*.*";
                 dlg.FileName = string.Format("prog{0}_{1}.pmc", _programNumber, _currentPlan.StrategyId);
-                if (dlg.ShowDialog(this) != DialogResult.OK)
+                if (dlg.ShowDialog(DialogOwner) != DialogResult.OK)
                 {
                     return;
                 }
@@ -1953,7 +2009,7 @@ namespace UpperComputer.Ui
                 dlg.Title = "导出仿真轨迹与对比数据 CSV";
                 dlg.Filter = "CSV 数据表|*.csv";
                 dlg.FileName = string.Format("trajectory_{0}.csv", _currentPlan.StrategyId);
-                if (dlg.ShowDialog(this) != DialogResult.OK)
+                if (dlg.ShowDialog(DialogOwner) != DialogResult.OK)
                 {
                     return;
                 }
@@ -1986,34 +2042,31 @@ namespace UpperComputer.Ui
             }
         }
 
-        protected override void OnKeyDown(KeyEventArgs e)
+        // Esc must stop a running program no matter which control inside the pane holds focus; a
+        // UserControl has no KeyPreview, so the command-key pass is the reliable interception point.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (e.KeyCode == Keys.Escape && _machine.IsActive)
+            if ((keyData & Keys.KeyCode) == Keys.Escape && _machine.IsActive)
             {
                 StopMachineMotion();
-                e.Handled = true;
-                e.SuppressKeyPress = true;
-                return;
+                return true;
             }
-            base.OnKeyDown(e);
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            StopMachineMotion();
-            StopPlaybackTimer();
-            _machineTimer.Stop();
-            if (_canvas != null)
-            {
-                _canvas.ShapesChanged -= Canvas_ShapesChanged;
-            }
-            base.OnFormClosing(e);
-        }
-
+        // Stopping a running program waits for the axes to be confirmed still, so it belongs to the user's
+        // close (MainForm.OnFormClosing calls StopMachineMotion), not to this teardown.
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                StopPlaybackTimer();
+                _machineTimer.Stop();
+                if (_canvas != null)
+                {
+                    _canvas.ShapesChanged -= Canvas_ShapesChanged;
+                    _canvas.SetPlanOverlay(null);
+                }
                 _playbackTimer.Dispose();
                 _machineTimer.Dispose();
                 _machineToolTip.Dispose();

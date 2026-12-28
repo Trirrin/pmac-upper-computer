@@ -41,12 +41,6 @@ namespace UpperComputer.Ui
         private ToolStripMenuItem axisToolStripMenuItem;
         private ToolStripMenuItem readoutToolStripMenuItem;
 
-        private ToolStripMenuItem debugToolStripMenuItem;
-        private ToolStripMenuItem jogDebugToolStripMenuItem;
-
-        private ToolStripMenuItem pathToolStripMenuItem;
-        private ToolStripMenuItem pathPlanningToolStripMenuItem;
-
         private ToolStrip toolStrip1;
         private ToolStripButton btnSelect;
         private ToolStripButton btnLine;
@@ -66,7 +60,6 @@ namespace UpperComputer.Ui
         private ToolStripButton btnDisconnect;
         private ToolStripButton btnOpen;
         private ToolStripButton btnSave;
-        private ToolStripButton btnPathPlan;
 
         private CanvasPanel canvasPanel1;
         private CoordinateInputPanel inputPanel1;
@@ -86,7 +79,15 @@ namespace UpperComputer.Ui
         private Button btnHome;
         private Button btnGoZero;
         private Button btnStop;
-        private Button btnManualControl;
+
+        // Jog pad: one button per direction, laid out the way the stage moves.
+        private GroupBox grpJog;
+        private Label lblJogSpeed;
+        private NumericUpDown numJogSpeed;
+        private Button btnJogUp;
+        private Button btnJogLeft;
+        private Button btnJogRight;
+        private Button btnJogDown;
 
         private StatusStrip statusStrip1;
         private ToolStripStatusLabel tsslConnection;
@@ -141,10 +142,6 @@ namespace UpperComputer.Ui
             this.snapToolStripMenuItem = new ToolStripMenuItem();
             this.axisToolStripMenuItem = new ToolStripMenuItem();
             this.readoutToolStripMenuItem = new ToolStripMenuItem();
-            this.debugToolStripMenuItem = new ToolStripMenuItem();
-            this.jogDebugToolStripMenuItem = new ToolStripMenuItem();
-            this.pathToolStripMenuItem = new ToolStripMenuItem();
-            this.pathPlanningToolStripMenuItem = new ToolStripMenuItem();
             this.toolStrip1 = new ToolStrip();
             this.btnSelect = new ToolStripButton();
             this.btnLine = new ToolStripButton();
@@ -164,7 +161,6 @@ namespace UpperComputer.Ui
             this.btnDisconnect = new ToolStripButton();
             this.btnOpen = new ToolStripButton();
             this.btnSave = new ToolStripButton();
-            this.btnPathPlan = new ToolStripButton();
             this.canvasPanel1 = new CanvasPanel();
             this.inputPanel1 = new CoordinateInputPanel();
             this.pnlRight = new Panel();
@@ -183,7 +179,13 @@ namespace UpperComputer.Ui
             this.btnHome = new Button();
             this.btnGoZero = new Button();
             this.btnStop = new Button();
-            this.btnManualControl = new Button();
+            this.grpJog = new GroupBox();
+            this.lblJogSpeed = new Label();
+            this.numJogSpeed = new NumericUpDown();
+            this.btnJogUp = new Button();
+            this.btnJogLeft = new Button();
+            this.btnJogRight = new Button();
+            this.btnJogDown = new Button();
             this.statusStrip1 = new StatusStrip();
             this.tsslConnection = new ToolStripStatusLabel();
             this.tsslCoord = new ToolStripStatusLabel();
@@ -192,17 +194,21 @@ namespace UpperComputer.Ui
             this.tsslAlarm = new ToolStripStatusLabel();
             this.timer1 = new System.Windows.Forms.Timer(this.components);
             this.toolTip1 = new ToolTip(this.components);
+            ((System.ComponentModel.ISupportInitialize)(this.numJogSpeed)).BeginInit();
+            this.pnlRight.SuspendLayout();
+            this.grpInfo.SuspendLayout();
+            this.grpMotion.SuspendLayout();
+            this.grpJog.SuspendLayout();
+            this.SuspendLayout();
 
             this.menuStrip1.Items.AddRange(new ToolStripItem[]
             {
                 this.fileToolStripMenuItem,
                 this.editToolStripMenuItem,
-                this.viewToolStripMenuItem,
-                this.debugToolStripMenuItem,
-                this.pathToolStripMenuItem
+                this.viewToolStripMenuItem
             });
             this.menuStrip1.Location = new Point(0, 0);
-            this.menuStrip1.Size = new Size(1180, 25);
+            this.menuStrip1.Size = new Size(1280, 25);
             this.menuStrip1.TabIndex = 0;
 
             // 文件
@@ -326,25 +332,6 @@ namespace UpperComputer.Ui
             this.readoutToolStripMenuItem.CheckOnClick = true;
             this.readoutToolStripMenuItem.Click += new System.EventHandler(this.readoutToolStripMenuItem_Click);
 
-            // 调试
-            this.debugToolStripMenuItem.Text = "调试";
-            this.debugToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
-            {
-                this.jogDebugToolStripMenuItem
-            });
-            this.jogDebugToolStripMenuItem.Text = "手动点动调试…";
-            this.jogDebugToolStripMenuItem.Click += new System.EventHandler(this.jogDebugToolStripMenuItem_Click);
-
-            // 路径
-            this.pathToolStripMenuItem.Text = "路径";
-            this.pathToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[]
-            {
-                this.pathPlanningToolStripMenuItem
-            });
-            this.pathPlanningToolStripMenuItem.Text = "路径规划与仿真…";
-            this.pathPlanningToolStripMenuItem.ShortcutKeys = Keys.Control | Keys.Shift | Keys.P;
-            this.pathPlanningToolStripMenuItem.Click += new System.EventHandler(this.pathPlanningToolStripMenuItem_Click);
-
             // 工具条
             this.toolStrip1.Dock = DockStyle.Left;
             this.toolStrip1.GripStyle = ToolStripGripStyle.Hidden;
@@ -368,8 +355,7 @@ namespace UpperComputer.Ui
                 this.btnConnect,
                 this.btnDisconnect,
                 this.btnOpen,
-                this.btnSave,
-                this.btnPathPlan
+                this.btnSave
             });
             this.btnSelect.Text = "选择";
             this.btnSelect.Tag = "Select";
@@ -436,14 +422,10 @@ namespace UpperComputer.Ui
             this.btnSave.Text = "保存";
             this.btnSave.DisplayStyle = ToolStripItemDisplayStyle.Text;
             this.btnSave.Click += new System.EventHandler(this.btnSave_Click);
-            this.btnPathPlan.Text = "路径规划";
-            this.btnPathPlan.DisplayStyle = ToolStripItemDisplayStyle.Text;
-            this.btnPathPlan.Click += new System.EventHandler(this.pathPlanningToolStripMenuItem_Click);
 
             // 画布
+            // The planning pane takes it into its centre when the window is first shown.
             this.canvasPanel1.Dock = DockStyle.Fill;
-            this.canvasPanel1.Location = new Point(92, 25);
-            this.canvasPanel1.Size = new Size(868, 548);
             this.canvasPanel1.MouseMove += new MouseEventHandler(this.canvasPanel1_MouseMove);
             this.canvasPanel1.MouseClick += new MouseEventHandler(this.canvasPanel1_MouseClick);
 
@@ -451,6 +433,7 @@ namespace UpperComputer.Ui
             this.pnlRight.Dock = DockStyle.Right;
             this.pnlRight.Width = 220;
             this.pnlRight.Padding = new Padding(4, 4, 4, 4);
+            this.pnlRight.Controls.Add(this.grpJog);
             this.pnlRight.Controls.Add(this.grpMotion);
             this.pnlRight.Controls.Add(this.grpInfo);
 
@@ -507,11 +490,10 @@ namespace UpperComputer.Ui
             // 运动控制面板
             this.grpMotion.Dock = DockStyle.Top;
             this.grpMotion.Text = "运动控制";
-            this.grpMotion.Height = 186;
+            this.grpMotion.Height = 150;
             this.grpMotion.Controls.Add(this.btnHome);
             this.grpMotion.Controls.Add(this.btnGoZero);
             this.grpMotion.Controls.Add(this.btnStop);
-            this.grpMotion.Controls.Add(this.btnManualControl);
 
             this.btnHome.Text = "回零";
             this.btnHome.Location = new Point(15, 26);
@@ -534,11 +516,75 @@ namespace UpperComputer.Ui
             this.btnStop.UseVisualStyleBackColor = true;
             this.btnStop.Click += new System.EventHandler(this.btnStop_Click);
 
-            this.btnManualControl.Text = "手动控制";
-            this.btnManualControl.Location = new Point(15, 140);
-            this.btnManualControl.Size = new Size(182, 30);
-            this.btnManualControl.UseVisualStyleBackColor = true;
-            this.btnManualControl.Click += new System.EventHandler(this.btnManualControl_Click);
+            // Jog pad: the buttons lie where the axes move (#2+ downwards, so Y- is on top); hold to move, release to stop.
+            this.grpJog.Dock = DockStyle.Top;
+            this.grpJog.Text = "点动";
+            this.grpJog.Height = 182;
+            this.grpJog.Controls.Add(this.lblJogSpeed);
+            this.grpJog.Controls.Add(this.numJogSpeed);
+            this.grpJog.Controls.Add(this.btnJogUp);
+            this.grpJog.Controls.Add(this.btnJogLeft);
+            this.grpJog.Controls.Add(this.btnJogRight);
+            this.grpJog.Controls.Add(this.btnJogDown);
+
+            this.lblJogSpeed.Text = "速度(mm/s):";
+            this.lblJogSpeed.AutoSize = true;
+            this.lblJogSpeed.Location = new Point(16, 29);
+            this.numJogSpeed.Location = new Point(98, 26);
+            this.numJogSpeed.Width = 76;
+            this.numJogSpeed.DecimalPlaces = 1;
+            this.numJogSpeed.Increment = 1m;
+            this.numJogSpeed.Minimum = 0.5m;
+            this.numJogSpeed.Maximum = 50m;
+            this.numJogSpeed.Value = 10m;
+            this.numJogSpeed.Enabled = false;
+            this.numJogSpeed.Leave += new System.EventHandler(this.numJogSpeed_Leave);
+            this.numJogSpeed.KeyDown += new KeyEventHandler(this.numJogSpeed_KeyDown);
+            this.toolTip1.SetToolTip(this.numJogSpeed, "回车或离开输入框后生效");
+
+            this.btnJogUp.Text = "▲ Y-";
+            this.btnJogUp.Location = new Point(80, 58);
+            this.btnJogUp.Size = new Size(60, 34);
+            this.btnJogUp.Tag = "Up";
+            this.btnJogUp.Enabled = false;
+            this.btnJogUp.UseVisualStyleBackColor = true;
+            this.btnJogUp.MouseDown += new MouseEventHandler(this.btnJog_MouseDown);
+            this.btnJogUp.MouseUp += new MouseEventHandler(this.btnJog_MouseUp);
+            this.btnJogUp.MouseLeave += new System.EventHandler(this.btnJog_MouseLeave);
+            this.btnJogUp.MouseCaptureChanged += new System.EventHandler(this.btnJog_MouseCaptureChanged);
+
+            this.btnJogLeft.Text = "← X-";
+            this.btnJogLeft.Location = new Point(14, 96);
+            this.btnJogLeft.Size = new Size(60, 34);
+            this.btnJogLeft.Tag = "Left";
+            this.btnJogLeft.Enabled = false;
+            this.btnJogLeft.UseVisualStyleBackColor = true;
+            this.btnJogLeft.MouseDown += new MouseEventHandler(this.btnJog_MouseDown);
+            this.btnJogLeft.MouseUp += new MouseEventHandler(this.btnJog_MouseUp);
+            this.btnJogLeft.MouseLeave += new System.EventHandler(this.btnJog_MouseLeave);
+            this.btnJogLeft.MouseCaptureChanged += new System.EventHandler(this.btnJog_MouseCaptureChanged);
+
+            this.btnJogRight.Text = "X+ →";
+            this.btnJogRight.Location = new Point(146, 96);
+            this.btnJogRight.Size = new Size(60, 34);
+            this.btnJogRight.Tag = "Right";
+            this.btnJogRight.Enabled = false;
+            this.btnJogRight.UseVisualStyleBackColor = true;
+            this.btnJogRight.MouseDown += new MouseEventHandler(this.btnJog_MouseDown);
+            this.btnJogRight.MouseUp += new MouseEventHandler(this.btnJog_MouseUp);
+            this.btnJogRight.MouseLeave += new System.EventHandler(this.btnJog_MouseLeave);
+            this.btnJogRight.MouseCaptureChanged += new System.EventHandler(this.btnJog_MouseCaptureChanged);
+
+            this.btnJogDown.Text = "▼ Y+";
+            this.btnJogDown.Location = new Point(80, 134);
+            this.btnJogDown.Size = new Size(60, 34);
+            this.btnJogDown.Tag = "Down";
+            this.btnJogDown.Enabled = false;
+            this.btnJogDown.UseVisualStyleBackColor = true;
+            this.btnJogDown.MouseDown += new MouseEventHandler(this.btnJog_MouseDown);
+            this.btnJogDown.MouseUp += new MouseEventHandler(this.btnJog_MouseUp);
+            this.btnJogDown.MouseLeave += new System.EventHandler(this.btnJog_MouseLeave);
+            this.btnJogDown.MouseCaptureChanged += new System.EventHandler(this.btnJog_MouseCaptureChanged);
 
             // 状态栏
             this.statusStrip1.Items.AddRange(new ToolStripItem[]
@@ -564,7 +610,6 @@ namespace UpperComputer.Ui
             this.tsslAlarm.Text = "无";
             this.tsslAlarm.AutoSize = false;
             this.tsslAlarm.Width = 220;
-
             // 状态栏不再占屏（信息已由画布右下提示牌与右侧状态面板承担），画布直到底部输入条
             this.statusStrip1.Visible = false;
 
@@ -573,9 +618,9 @@ namespace UpperComputer.Ui
 
             this.AutoScaleDimensions = new SizeF(7F, 15F);
             this.AutoScaleMode = AutoScaleMode.Font;
-            this.ClientSize = new Size(1180, 600);
-            this.Controls.Add(this.canvasPanel1);
-            this.Controls.Add(this.inputPanel1);
+            // Sized as the former workbench window plus the drawing window's right panel, now that they share one.
+            this.ClientSize = new Size(1440, 880);
+            // Docking is laid out from the end of the collection: the sides take theirs first, the filling pane last.
             this.Controls.Add(this.pnlRight);
             this.Controls.Add(this.toolStrip1);
             this.Controls.Add(this.statusStrip1);
@@ -584,6 +629,15 @@ namespace UpperComputer.Ui
             this.KeyDown += new KeyEventHandler(this.MainForm_KeyDown);
             this.MainMenuStrip = this.menuStrip1;
             this.Text = "上位机数控工艺软件";
+            ((System.ComponentModel.ISupportInitialize)(this.numJogSpeed)).EndInit();
+            this.grpJog.ResumeLayout(false);
+            this.grpJog.PerformLayout();
+            this.grpMotion.ResumeLayout(false);
+            this.grpInfo.ResumeLayout(false);
+            this.grpInfo.PerformLayout();
+            this.pnlRight.ResumeLayout(false);
+            this.ResumeLayout(false);
+            this.PerformLayout();
         }
     }
 }

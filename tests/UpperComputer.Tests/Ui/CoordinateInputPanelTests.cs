@@ -100,7 +100,8 @@ namespace UpperComputer.Tests.Ui
             Assert.IsNotNull(star5);
             Assert.HasCount(11, star5.Points);
             Assert.AreEqual(10.0, star5.Points[0].X, 1e-6);
-            Assert.AreEqual(45.0, star5.Points[0].Y, 1e-6);
+            // The numbers are read with +Y down the screen, so the tip that stands the star upright is at -Y.
+            Assert.AreEqual(-5.0, star5.Points[0].Y, 1e-6);
             Assert.AreEqual(star5.Points[0].X, star5.Points[10].X, 1e-9);
             Assert.AreEqual(star5.Points[0].Y, star5.Points[10].Y, 1e-9);
 

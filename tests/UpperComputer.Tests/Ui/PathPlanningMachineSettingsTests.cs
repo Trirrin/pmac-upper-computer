@@ -28,14 +28,10 @@ namespace UpperComputer.Tests.Ui
                 SettingsPath = _folder.GetPath(MachineSettingsStore.FileName);
             }
 
-            public PathPlanningForm Open()
+            public PathPlanningPane Open()
             {
                 List<GeoShape> shapes = new List<GeoShape> { new CircleShape { Center = new GeoPoint(40, 40), Radius = 15 } };
-                PathPlanningForm form = new PathPlanningForm(delegate { return shapes; }, Pmac, machineSettingsPath: SettingsPath);
-                form.ShowInTaskbar = false;
-                form.Opacity = 0;
-                form.Show();
-                return form;
+                return new PathPlanningPane(delegate { return shapes; }, Pmac, machineSettingsPath: SettingsPath);
             }
 
             public void Save(string json)
@@ -56,17 +52,18 @@ namespace UpperComputer.Tests.Ui
             {
                 bench.Save("{\"InvertY\":false,\"MaxAccelMmPerSec2\":400,\"AccelTimeMs\":10,\"SCurveTimeMs\":5,\"SegmentationTimeMs\":7}");
 
-                using (PathPlanningForm form = bench.Open())
+                using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
                 {
-                    MachineSettings shown = form.MachineSettingsOnScreen;
+                    MachineSettings shown = pane.MachineSettingsOnScreen;
                     Assert.AreEqual(false, shown.InvertY);
                     Assert.AreEqual(400.0, shown.MaxAccelMmPerSec2);
                     Assert.AreEqual(10, shown.AccelTimeMs);
                     Assert.AreEqual(5, shown.SCurveTimeMs);
                     Assert.AreEqual(7.0, shown.SegmentationTimeMs);
-                    Assert.AreEqual("修改后自动保存", form.MachineSettingsNote.Text);
+                    Assert.AreEqual("修改后自动保存", pane.MachineSettingsNote.Text);
 
-                    PathPlanningOptions plan = form.CurrentPlan.Options;
+                    PathPlanningOptions plan = pane.CurrentPlan.Options;
                     Assert.IsFalse(plan.Mapping.InvertY);
                     Assert.AreEqual(400.0, plan.MaxAccelMmPerSec2);
                     Assert.AreEqual(10, plan.AccelTimeMs);
@@ -81,14 +78,16 @@ namespace UpperComputer.Tests.Ui
         {
             using (Bench bench = new Bench())
             {
-                using (PathPlanningForm form = bench.Open())
+                using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
                 {
                     Assert.IsFalse(File.Exists(bench.SettingsPath), "Opening the workbench alone must not write the file.");
-                    form.AccelTimeInput.Value = 30m;
+                    pane.AccelTimeInput.Value = 30m;
                     Assert.AreEqual(30, MachineSettingsStore.Load(bench.SettingsPath).Settings.AccelTimeMs);
                 }
 
-                using (PathPlanningForm reopened = bench.Open())
+                using (PathPlanningPane reopened = bench.Open())
+                using (new PaneHost(reopened))
                 {
                     Assert.AreEqual(30, reopened.MachineSettingsOnScreen.AccelTimeMs);
                     Assert.AreEqual(30, reopened.CurrentPlan.Options.AccelTimeMs);
@@ -101,19 +100,21 @@ namespace UpperComputer.Tests.Ui
         {
             using (Bench bench = new Bench())
             {
-                using (PathPlanningForm form = bench.Open())
+                using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
                 {
-                    form.ModeCombo.SelectedIndex = 3;
-                    form.OffsetXInput.Value = 20m;
-                    form.FeedInput.Value = 40m;
-                    form.StrategyCombo.SelectedIndex = 1;
-                    form.StrategyParamInput.Value = 0.05m;
-                    form.ProgramSlotCombo.Text = "77";
+                    pane.ModeCombo.SelectedIndex = 3;
+                    pane.OffsetXInput.Value = 20m;
+                    pane.FeedInput.Value = 40m;
+                    pane.StrategyCombo.SelectedIndex = 1;
+                    pane.StrategyParamInput.Value = 0.05m;
+                    pane.ProgramSlotCombo.Text = "77";
 
                     Assert.IsFalse(File.Exists(bench.SettingsPath), "Only the machine settings are kept between workbenches.");
                 }
 
-                using (PathPlanningForm reopened = bench.Open())
+                using (PathPlanningPane reopened = bench.Open())
+                using (new PaneHost(reopened))
                 {
                     Assert.AreEqual(0, reopened.ModeCombo.SelectedIndex);
                     Assert.AreEqual(0m, reopened.OffsetXInput.Value);
@@ -128,15 +129,16 @@ namespace UpperComputer.Tests.Ui
         public void SegmentationTime_IsWrittenByTheProgramOfEveryStrategy()
         {
             using (Bench bench = new Bench())
-            using (PathPlanningForm form = bench.Open())
+            using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
             {
-                form.SegmentationTimeInput.Value = 7m;
+                pane.SegmentationTimeInput.Value = 7m;
 
-                for (int i = 0; i < form.StrategyCombo.Items.Count; i++)
+                for (int i = 0; i < pane.StrategyCombo.Items.Count; i++)
                 {
-                    form.StrategyCombo.SelectedIndex = i;
-                    Assert.IsTrue(form.ExportPmcButton.Enabled, form.CurrentPlan.StrategyId + ": " + form.CodeStatusLabel.Text);
-                    Assert.Contains("I5113=7", form.CodeTextBox.Text);
+                    pane.StrategyCombo.SelectedIndex = i;
+                    Assert.IsTrue(pane.ExportPmcButton.Enabled, pane.CurrentPlan.StrategyId + ": " + pane.CodeStatusLabel.Text);
+                    Assert.Contains("I5113=7", pane.CodeTextBox.Text);
                 }
             }
         }
@@ -145,15 +147,16 @@ namespace UpperComputer.Tests.Ui
         public void StrategyParamRow_IsThereOnlyForStrategiesThatHaveOne()
         {
             using (Bench bench = new Bench())
-            using (PathPlanningForm form = bench.Open())
+            using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
             {
-                Assert.AreEqual("pmac-linear-circle", form.CurrentPlan.StrategyId);
-                Assert.IsFalse(form.StrategyParamInput.Visible, "LINEAR/CIRCLE has no parameter of its own.");
+                Assert.AreEqual("pmac-linear-circle", pane.CurrentPlan.StrategyId);
+                Assert.IsFalse(pane.StrategyParamInput.Visible, "LINEAR/CIRCLE has no parameter of its own.");
 
-                for (int i = 1; i < form.StrategyCombo.Items.Count; i++)
+                for (int i = 1; i < pane.StrategyCombo.Items.Count; i++)
                 {
-                    form.StrategyCombo.SelectedIndex = i;
-                    Assert.IsTrue(form.StrategyParamInput.Visible, form.CurrentPlan.StrategyId);
+                    pane.StrategyCombo.SelectedIndex = i;
+                    Assert.IsTrue(pane.StrategyParamInput.Visible, pane.CurrentPlan.StrategyId);
                 }
             }
         }
@@ -165,9 +168,10 @@ namespace UpperComputer.Tests.Ui
             {
                 bench.Save("{\"MaxAccelMmPerSec2\":0.001,\"AccelTimeMs\":99999,\"SCurveTimeMs\":-5,\"SegmentationTimeMs\":1000}");
 
-                using (PathPlanningForm form = bench.Open())
+                using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
                 {
-                    MachineSettings shown = form.MachineSettingsOnScreen;
+                    MachineSettings shown = pane.MachineSettingsOnScreen;
                     Assert.AreEqual(5.0, shown.MaxAccelMmPerSec2);
                     Assert.AreEqual(2000, shown.AccelTimeMs);
                     Assert.AreEqual(0, shown.SCurveTimeMs);
@@ -183,16 +187,17 @@ namespace UpperComputer.Tests.Ui
             {
                 bench.Save("{\"AccelTimeMs\":\"fast\"}");
 
-                using (PathPlanningForm form = bench.Open())
+                using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
                 {
-                    Assert.AreEqual(100, form.MachineSettingsOnScreen.AccelTimeMs);
-                    Assert.AreEqual(ErrorRed, form.MachineSettingsNote.ForeColor);
-                    StringAssert.Contains(form.MachineSettingsNote.Text, "读取失败");
+                    Assert.AreEqual(100, pane.MachineSettingsOnScreen.AccelTimeMs);
+                    Assert.AreEqual(ErrorRed, pane.MachineSettingsNote.ForeColor);
+                    StringAssert.Contains(pane.MachineSettingsNote.Text, "读取失败");
 
-                    form.AccelTimeInput.Value = 15m;
+                    pane.AccelTimeInput.Value = 15m;
 
-                    Assert.AreEqual("修改后自动保存", form.MachineSettingsNote.Text);
-                    Assert.AreEqual(SystemColors.GrayText, form.MachineSettingsNote.ForeColor);
+                    Assert.AreEqual("修改后自动保存", pane.MachineSettingsNote.Text);
+                    Assert.AreEqual(SystemColors.GrayText, pane.MachineSettingsNote.ForeColor);
                 }
 
                 Assert.AreEqual(15, MachineSettingsStore.Load(bench.SettingsPath).Settings.AccelTimeMs);
@@ -207,30 +212,31 @@ namespace UpperComputer.Tests.Ui
                 // A folder stands where the file should be, so the file cannot be written.
                 Directory.CreateDirectory(bench.SettingsPath);
 
-                using (PathPlanningForm form = bench.Open())
+                using (PathPlanningPane pane = bench.Open())
+                using (new PaneHost(pane))
                 {
-                    form.AccelTimeInput.Value = 15m;
+                    pane.AccelTimeInput.Value = 15m;
 
-                    Assert.AreEqual(15, form.CurrentPlan.Options.AccelTimeMs);
-                    Assert.AreEqual(ErrorRed, form.MachineSettingsNote.ForeColor);
-                    StringAssert.Contains(form.MachineSettingsNote.Text, "未能保存");
+                    Assert.AreEqual(15, pane.CurrentPlan.Options.AccelTimeMs);
+                    Assert.AreEqual(ErrorRed, pane.MachineSettingsNote.ForeColor);
+                    StringAssert.Contains(pane.MachineSettingsNote.Text, "未能保存");
                 }
             }
         }
 
         [TestMethod]
-        public void WorkbenchOpenedFromTheMainWindow_KeepsItsSettingsWhereTheMainWindowPutsThem()
+        public void PaneOfTheMainWindow_KeepsItsSettingsWhereTheMainWindowPutsThem()
         {
             FakePmacService pmac = new FakePmacService();
             using (TestMainForm form = new TestMainForm(pmac))
             {
+                // The pane is part of the window and reads the settings when the window is shown.
+                File.WriteAllText(form.MachineSettingsPath, "{\"AccelTimeMs\":33}");
                 form.ShowInTaskbar = false;
                 form.Opacity = 0;
                 form.Show();
-                File.WriteAllText(form.MachineSettingsPath, "{\"AccelTimeMs\":33}");
 
-                form.ClickMenuItem("路径规划与仿真…");
-                PathPlanningForm workbench = form.ActivePathPlanningForm;
+                PathPlanningPane workbench = form.ActivePathPlanningPane;
                 Assert.IsNotNull(workbench);
                 Assert.AreEqual(33, workbench.MachineSettingsOnScreen.AccelTimeMs);
 

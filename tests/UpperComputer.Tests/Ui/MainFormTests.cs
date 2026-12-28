@@ -55,7 +55,7 @@ namespace UpperComputer.Tests.Ui
 
                 TextBox inputBox = form.FocusInputTextBox();
                 Assert.IsNotNull(inputBox);
-                Assert.AreSame(inputBox, form.ActiveControl);
+                Assert.AreSame(inputBox, form.GetFocusedControl());
 
                 Assert.IsFalse(form.SendCmdKey(Keys.Delete));
                 Assert.IsFalse(form.SendKeyDown(Keys.Delete));
@@ -114,19 +114,21 @@ namespace UpperComputer.Tests.Ui
                 form.Opacity = 0;
                 form.Show();
 
-                Button btnHome = FindButton(form, "回零");
-                Button btnGoZero = FindButton(form, "回到零点");
-                Button btnStop = FindButton(form, "停止");
-                Button btnManual = FindButton(form, "手动控制");
+                Button btnHome = form.FindMotionButton("回零");
+                Button btnGoZero = form.FindMotionButton("回到零点");
+                Button btnStop = form.FindMotionButton("停止");
+                Button[] jogPad = form.JogPad();
 
                 Assert.IsNotNull(btnHome);
                 Assert.IsNotNull(btnGoZero);
                 Assert.IsNotNull(btnStop);
-                Assert.IsNotNull(btnManual);
                 Assert.IsFalse(btnHome.Enabled);
                 Assert.IsFalse(btnGoZero.Enabled);
                 Assert.IsFalse(btnStop.Enabled);
-                Assert.IsTrue(btnManual.Enabled);
+                foreach (Button b in jogPad)
+                {
+                    Assert.IsFalse(b.Enabled, b.Text);
+                }
 
                 form.ClickToolbarButton("连接");
 
@@ -137,6 +139,10 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsTrue(btnHome.Enabled);
                 Assert.IsFalse(btnGoZero.Enabled);
                 Assert.IsTrue(btnStop.Enabled);
+                foreach (Button b in jogPad)
+                {
+                    Assert.IsTrue(b.Enabled, b.Text);
+                }
 
                 btnHome.PerformClick();
                 CollectionAssert.Contains(service.SentCommands, "ENABLE PLC 14");
@@ -145,10 +151,6 @@ namespace UpperComputer.Tests.Ui
                 btnStop.PerformClick();
                 CollectionAssert.Contains(service.SentCommands, "P3000=0");
                 CollectionAssert.Contains(service.SentCommands, "#1J/ #2J/");
-
-                btnManual.PerformClick();
-                Assert.IsNotNull(form.ActiveJogDebugForm);
-                Assert.IsFalse(form.ActiveJogDebugForm.IsDisposed);
 
                 service.VariableResponses["M145 M245"] = "1 1";
                 service.VariableResponses["I122 I222"] = "15 12";

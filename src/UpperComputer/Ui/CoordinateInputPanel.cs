@@ -473,12 +473,14 @@ namespace UpperComputer.Ui
                         error = "角数必须为 3~100 的整数";
                         return false;
                     }
+                    // The numbers are read in the frame the canvas scale shows, where +Y runs down the
+                    // screen, so the point that makes the star stand upright goes towards -Y.
                     shape = ShapeBuilder.CreateStar(
                         new GeoPoint(v[0], v[1]),
                         v[2],
                         v[3],
                         points,
-                        Math.PI / 2.0,
+                        -Math.PI / 2.0,
                         "输入",
                         color);
                     return true;

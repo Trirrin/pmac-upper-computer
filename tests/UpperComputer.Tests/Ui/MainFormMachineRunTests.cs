@@ -27,12 +27,11 @@ namespace UpperComputer.Tests.Ui
                 MainForm.LoadFile(SampleRepository.GetSamplePath("sample.dxf"));
                 FakeStage.SetStage(Pmac, 5, 5);
                 MainForm.ClickToolbarButton("连接");
-                MainForm.ClickMenuItem("路径规划与仿真…");
             }
 
-            public PathPlanningForm Workbench
+            public PathPlanningPane Workbench
             {
-                get { return MainForm.ActivePathPlanningForm; }
+                get { return MainForm.ActivePathPlanningPane; }
             }
 
             /// <summary>Downloads the program and starts it from the plan's start point.</summary>
@@ -58,7 +57,7 @@ namespace UpperComputer.Tests.Ui
                 app.StartProgram();
                 app.Pmac.SentCommands.Clear();
 
-                MainFormTests.FindButton(app.MainForm, "停止").PerformClick();
+                app.MainForm.FindMotionButton("停止").PerformClick();
 
                 CollectionAssert.Contains(app.Pmac.SentCommands, "&1\\");
                 CollectionAssert.Contains(app.Pmac.SentCommands, "#1J/ #2J/");
@@ -99,6 +98,10 @@ namespace UpperComputer.Tests.Ui
                 app.MainForm.Close();
 
                 CollectionAssert.Contains(app.Pmac.SentCommands, "&1\\");
+                CollectionAssert.Contains(app.Pmac.SentCommands, "&1A");
+                // The rapid-speed selectors are written back before the link is dropped.
+                Assert.AreEqual("0 0", app.Pmac.VariableResponses["I190 I290"]);
+                Assert.IsFalse(app.Workbench.IsMachineMotionActive);
                 Assert.IsFalse(app.Pmac.IsConnected);
             }
         }
@@ -108,76 +111,39 @@ namespace UpperComputer.Tests.Ui
         {
             using (RunningApp app = new RunningApp())
             {
-                Button home = MainFormTests.FindButton(app.MainForm, "回零");
-                Button goZero = MainFormTests.FindButton(app.MainForm, "回到零点");
-                Button manual = MainFormTests.FindButton(app.MainForm, "手动控制");
+                Button home = app.MainForm.FindMotionButton("回零");
+                Button goZero = app.MainForm.FindMotionButton("回到零点");
+                Button[] jogPad = app.MainForm.JogPad();
                 Assert.IsTrue(goZero.Enabled);
-                Assert.IsTrue(manual.Enabled);
+                foreach (Button b in jogPad)
+                {
+                    Assert.IsTrue(b.Enabled, b.Text);
+                }
 
                 app.StartProgram();
 
                 Assert.IsFalse(home.Enabled);
                 Assert.IsFalse(goZero.Enabled);
-                Assert.IsFalse(manual.Enabled);
+                foreach (Button b in jogPad)
+                {
+                    Assert.IsFalse(b.Enabled, b.Text);
+                }
 
-                manual.PerformClick();
-                Assert.IsNull(app.MainForm.ActiveJogDebugForm, "Jogging must stay closed while a motion program owns the axes.");
+                // Even a press that reaches the handler must not move an axis the program owns.
+                app.Pmac.SentCommands.Clear();
+                app.MainForm.PressJogButton(UpperComputer.Services.JogKey.Right);
+                CollectionAssert.DoesNotContain(app.Pmac.SentCommands, "#1J+");
 
                 FakeStage.SetPosition(app.Pmac, 5, 5);
                 app.Workbench.MachineStopButton.PerformClick();
 
-                Assert.IsTrue(manual.Enabled);
                 Assert.IsTrue(goZero.Enabled);
+                foreach (Button b in jogPad)
+                {
+                    Assert.IsTrue(b.Enabled, b.Text);
+                }
             }
         }
 
-        [TestMethod]
-        public void OpenJogWindow_IsLockedWhileAProgramRuns()
-        {
-            using (RunningApp app = new RunningApp())
-            {
-                MainFormTests.FindButton(app.MainForm, "手动控制").PerformClick();
-                JogDebugForm jog = app.MainForm.ActiveJogDebugForm;
-                Assert.IsNotNull(jog);
-                JogDebugFormTests.TriggerActivated(jog);
-
-                app.StartProgram();
-                app.Pmac.SentCommands.Clear();
-
-                Assert.IsTrue(jog.JogLocked);
-                JogDebugFormTests.SendCmdKey(jog, Keys.Right);
-                CollectionAssert.DoesNotContain(app.Pmac.SentCommands, "#1J+");
-
-                app.Workbench.MachineStopButton.PerformClick();
-
-                Assert.IsFalse(jog.JogLocked);
-                JogDebugFormTests.SendCmdKey(jog, Keys.Right);
-                CollectionAssert.Contains(app.Pmac.SentCommands, "#1J+");
-            }
-        }
-
-        [TestMethod]
-        public void LockedJogWindow_IgnoresArrowKeysButStillStopsOnEscape()
-        {
-            FakePmacService pmac = new FakePmacService { IsConnected = true };
-            pmac.VariableResponses["I113 I114 I213 I214"] = "260000 -118000 160000 -49000";
-            using (JogDebugForm form = new JogDebugForm(pmac))
-            {
-                form.ShowInTaskbar = false;
-                form.Opacity = 0;
-                form.Show();
-                JogDebugFormTests.TriggerActivated(form);
-                Assert.IsTrue(form.StageMap.KeyboardActive);
-
-                form.JogLocked = true;
-
-                Assert.IsFalse(form.StageMap.KeyboardActive);
-                JogDebugFormTests.SendCmdKey(form, Keys.Right);
-                Assert.IsEmpty(pmac.SentCommands);
-
-                JogDebugFormTests.SendCmdKey(form, Keys.Escape);
-                CollectionAssert.Contains(pmac.SentCommands, "#1J/");
-            }
-        }
     }
 }

@@ -12,13 +12,14 @@ namespace UpperComputer.Ui
     {
         private readonly IPmacService _service;
         private readonly Func<IReadOnlyList<int>> _otherInstances;
-        private JogDebugForm _jogDebugForm;
+        private readonly JogController _jog;
+        private bool _jogEnabled;
         private bool _goZeroActive;
         private double? _savedGoZeroSpeedX;
         private double? _savedGoZeroSpeedY;
         /// <summary>Set by 回零 and cleared once a poll sees how that cycle ended or the link is dropped.</summary>
         private bool _homingResultAwaited;
-        private PathPlanningForm _pathPlanningForm;
+        private PathPlanningPane _pathPlanningPane;
         private string _projectPath;
         private string _toolHint = "就绪";
         private bool _dirty;
@@ -38,6 +39,7 @@ namespace UpperComputer.Ui
 
             _service = service ?? new PmacPcommService();
             _otherInstances = otherInstances ?? HostInstances.OtherThanCurrent;
+            _jog = new JogController(_service);
             canvasPanel1.Mapper = new CoordinateMapper(new MapConfig());
             canvasPanel1.SelectionChanged += CanvasSelectionChanged;
             canvasPanel1.ShapesChanged += CanvasShapesChanged;
@@ -55,6 +57,50 @@ namespace UpperComputer.Ui
             CanvasHintChanged(null);
             _loading = false;
             SetDirty(false);
+        }
+
+        /// <summary>
+        /// The planning pane is built on load, not in the constructor: <see cref="MachineSettingsPath"/>
+        /// is set only after the base constructor has run. Load is raised inside Show(), unlike Shown,
+        /// which never comes in a test host.
+        /// </summary>
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            if (_pathPlanningPane == null)
+            {
+                BuildWorkPage();
+            }
+        }
+
+        /// <summary>
+        /// Drawing and planning share one canvas: the pane fills the window, its centre host takes the
+        /// canvas and the input bar, and the stage limits, paths and tool are drawn on the canvas as an overlay.
+        /// </summary>
+        private void BuildWorkPage()
+        {
+            _pathPlanningPane = new PathPlanningPane(
+                delegate { return canvasPanel1.Shapes; },
+                _service,
+                canvasPanel1,
+                machineSettingsPath: MachineSettingsPath);
+            _pathPlanningPane.OtherInstances = _otherInstances;
+            _pathPlanningPane.MachineStateChanged += OnPathPlanningMachineStateChanged;
+            _pathPlanningPane.Dock = DockStyle.Fill;
+            Controls.Add(_pathPlanningPane);
+            // Docking is laid out from the end of the collection, so the filling pane must come first to take what is left.
+            _pathPlanningPane.BringToFront();
+
+            canvasPanel1.Dock = DockStyle.Fill;
+            _pathPlanningPane.CanvasHost.Controls.Add(canvasPanel1);
+            inputPanel1.Dock = DockStyle.Bottom;
+            _pathPlanningPane.CanvasHost.Controls.Add(inputPanel1);
+
+            // Nothing is drawn yet, so the view shows the stage the overlay frames.
+            if (canvasPanel1.Shapes.Count == 0)
+            {
+                canvasPanel1.FitToView();
+            }
         }
 
         // ---------------- 工具切换 ----------------
@@ -282,7 +328,8 @@ namespace UpperComputer.Ui
 
         /// <summary>有未保存修改时的二次确认：返回 false 表示用户取消当前操作。</summary>
         private bool ConfirmDiscard()
-        {            DialogResult r = MessageBox.Show("当前图形尚未保存，是否保存？", "未保存的修改",
+        {
+            DialogResult r = MessageBox.Show("当前图形尚未保存，是否保存？", "未保存的修改",
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (r == DialogResult.Cancel)
             {
@@ -306,8 +353,8 @@ namespace UpperComputer.Ui
             }
 
             // 已可见：焦点不在输入条上就先聚焦，已在输入条上则收起（不打断画布操作）
-            Control focused = ActiveControl;
-            bool inPanel = focused != null && (focused == inputPanel1 || focused.Parent == inputPanel1);
+            Control focused = FocusedControl;
+            bool inPanel = focused != null && inputPanel1.Contains(focused);
             if (!inPanel)
             {
                 inputPanel1.FocusFirstBox();
@@ -321,7 +368,7 @@ namespace UpperComputer.Ui
 
         private void InputPanelShapeReady(GeoShape shape)
         {
-            canvasPanel1.AddShapeCommand(shape);
+            canvasPanel1.AddShapeFromCoordinateInput(shape);
             canvasPanel1.Focus();
             SetAlarm("已按坐标生成 " + GeoShapeName(shape));
         }
@@ -473,69 +520,28 @@ namespace UpperComputer.Ui
             bool ok = _service.Connect();
             btnConnect.Enabled = !ok;
             btnDisconnect.Enabled = ok;
+            _jog.OnConnectionChanged();
             UpdateUi(_service.GetStatus());
-            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            if (_pathPlanningPane != null && !_pathPlanningPane.IsDisposed)
             {
-                _jogDebugForm.OnConnectionChanged();
-            }
-            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
-            {
-                _pathPlanningForm.OnConnectionChanged();
+                _pathPlanningPane.OnConnectionChanged();
             }
         }
 
         private void btnDisconnect_Click(object sender, EventArgs e)
         {
             StopMachineMotion();
-            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
-            {
-                _jogDebugForm.StopMotionBeforeDisconnect();
-            }
+            _jog.StopAll(false);
             RestoreGoZeroSpeedIfNeeded();
             _service.Disconnect();
+            _jog.OnConnectionChanged();
             btnConnect.Enabled = true;
             btnDisconnect.Enabled = false;
             UpdateUi(_service.GetStatus());
-            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
+            if (_pathPlanningPane != null && !_pathPlanningPane.IsDisposed)
             {
-                _jogDebugForm.OnConnectionChanged();
+                _pathPlanningPane.OnConnectionChanged();
             }
-            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
-            {
-                _pathPlanningForm.OnConnectionChanged();
-            }
-        }
-
-        private void jogDebugToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            OpenJogDebugForm();
-        }
-
-        private void btnManualControl_Click(object sender, EventArgs e)
-        {
-            OpenJogDebugForm();
-        }
-
-        private void OpenJogDebugForm()
-        {
-            if (IsMachineBusy())
-            {
-                SetAlarm("实机程序运行中，不能点动");
-                return;
-            }
-            if (_jogDebugForm == null || _jogDebugForm.IsDisposed)
-            {
-                _jogDebugForm = new JogDebugForm(_service);
-                _jogDebugForm.FormClosed += delegate { _jogDebugForm = null; };
-                _jogDebugForm.Show(this);
-                return;
-            }
-
-            if (_jogDebugForm.WindowState == FormWindowState.Minimized)
-            {
-                _jogDebugForm.WindowState = FormWindowState.Normal;
-            }
-            _jogDebugForm.Activate();
         }
 
         private void btnHome_Click(object sender, EventArgs e)
@@ -563,10 +569,7 @@ namespace UpperComputer.Ui
                 SetAlarm("请先连接控制器");
                 return;
             }
-            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
-            {
-                _jogDebugForm.StopMotionBeforeDisconnect();
-            }
+            _jog.StopAll(false);
             if (!_goZeroActive)
             {
                 double sx;
@@ -633,10 +636,7 @@ namespace UpperComputer.Ui
             }
             // #nJ/ only ends a jog, so a running motion program has to be stopped first.
             StopMachineMotion();
-            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
-            {
-                _jogDebugForm.StopMotionBeforeDisconnect();
-            }
+            _jog.StopAll(false);
             _service.SendCommand("P3000=0");
             _service.SendCommand("#1J/ #2J/");
             RestoreGoZeroSpeedIfNeeded();
@@ -646,63 +646,97 @@ namespace UpperComputer.Ui
         /// <summary>Stops a motion program started from the path-planning workbench and waits until the axes are confirmed still.</summary>
         private void StopMachineMotion()
         {
-            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
+            if (_pathPlanningPane != null && !_pathPlanningPane.IsDisposed)
             {
-                _pathPlanningForm.StopMachineMotion();
+                _pathPlanningPane.StopMachineMotion();
             }
         }
 
         private bool IsMachineBusy()
         {
-            return _pathPlanningForm != null
-                && !_pathPlanningForm.IsDisposed
-                && _pathPlanningForm.IsMachineMotionActive;
+            return _pathPlanningPane != null
+                && !_pathPlanningPane.IsDisposed
+                && _pathPlanningPane.IsMachineMotionActive;
         }
 
         private void OnPathPlanningMachineStateChanged()
         {
-            // While a motion program owns the axes, jogging them would collide with it.
-            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
-            {
-                _jogDebugForm.JogLocked = IsMachineBusy();
-            }
             UpdateUi(_service.GetStatus());
         }
 
-        private void pathPlanningToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (_pathPlanningForm == null || _pathPlanningForm.IsDisposed)
-            {
-                _pathPlanningForm = new PathPlanningForm(
-                    delegate { return canvasPanel1.Shapes; },
-                    _service,
-                    canvasPanel1,
-                    machineSettingsPath: MachineSettingsPath);
-                _pathPlanningForm.OtherInstances = _otherInstances;
-                _pathPlanningForm.MachineStateChanged += OnPathPlanningMachineStateChanged;
-                _pathPlanningForm.FormClosed += delegate { _pathPlanningForm = null; };
-                _pathPlanningForm.Show(this);
-                return;
-            }
+        // ---------------- Jog pad ----------------
 
-            if (_pathPlanningForm.WindowState == FormWindowState.Minimized)
-            {
-                _pathPlanningForm.WindowState = FormWindowState.Normal;
-            }
-            _pathPlanningForm.Activate();
+        private static JogKey JogKeyOf(object button)
+        {
+            return (JogKey)Enum.Parse(typeof(JogKey), ((Button)button).Tag.ToString());
         }
 
-        internal JogDebugForm ActiveJogDebugForm
+        /// <summary>Holding a button moves the axis, releasing it stops the axis.</summary>
+        private void btnJog_MouseDown(object sender, MouseEventArgs e)
         {
-            get { return _jogDebugForm; }
+            // A disabled button gets no mouse events, but the pad's state is not left to that alone.
+            if (e.Button != MouseButtons.Left || !_jogEnabled)
+            {
+                return;
+            }
+            _jog.HandleKeyDown(JogKeyOf(sender));
+            if (_jog.LastError != null)
+            {
+                // The controller's refusal starts with BEL and ends with a line break; neither belongs on the notice.
+                SetAlarm("点动被拒绝：" + _jog.LastError.Replace("\a", "").Trim());
+            }
+        }
+
+        private void btnJog_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+            {
+                return;
+            }
+            _jog.HandleKeyUp(JogKeyOf(sender));
+        }
+
+        private void btnJog_MouseLeave(object sender, EventArgs e)
+        {
+            // Dragged off while holding: the release lands somewhere else, so the axis stops here.
+            _jog.HandleKeyUp(JogKeyOf(sender));
+        }
+
+        private void btnJog_MouseCaptureChanged(object sender, EventArgs e)
+        {
+            // Capture taken away by another window: the release is not going to arrive.
+            if (!((Button)sender).Capture)
+            {
+                _jog.HandleKeyUp(JogKeyOf(sender));
+            }
+        }
+
+        private void ApplyJogSpeed()
+        {
+            numJogSpeed.Value = (decimal)_jog.SetSpeed((double)numJogSpeed.Value);
+        }
+
+        private void numJogSpeed_Leave(object sender, EventArgs e)
+        {
+            ApplyJogSpeed();
+        }
+
+        private void numJogSpeed_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                ApplyJogSpeed();
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+            }
         }
 
         /// <summary>Where the path-planning workbench keeps its machine settings; null is the default file.</summary>
         internal string MachineSettingsPath { get; set; }
 
-        internal PathPlanningForm ActivePathPlanningForm
+        internal PathPlanningPane ActivePathPlanningPane
         {
-            get { return _pathPlanningForm; }
+            get { return _pathPlanningPane; }
         }
 
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
@@ -734,12 +768,11 @@ namespace UpperComputer.Ui
             {
                 RestoreGoZeroSpeedIfNeeded();
             }
-            // While a motion program owns the axes, homing, returning to zero, and jogging must stay out of its way.
+            // While a motion program owns the axes, homing and returning to zero must stay out of its way.
             bool machineBusy = IsMachineBusy();
             btnHome.Enabled = connected && status.IsHomed != true && !machineBusy;
             btnGoZero.Enabled = connected && status.IsHomed == true && !atZero && !machineBusy;
             btnStop.Enabled = connected;
-            btnManualControl.Enabled = !machineBusy;
             tsslConnection.Text = status.ConnectionText;
             lblPos.Text = status.PosX.HasValue && status.PosY.HasValue
                 ? string.Format("X={0:F2}  Y={1:F2}", status.PosX.Value, status.PosY.Value)
@@ -748,6 +781,39 @@ namespace UpperComputer.Ui
                 ? (status.IsHomed.Value ? "已回零" : "未回零")
                 : "N/A";
             UpdateHomingFault(status, connected);
+            UpdateJogPad(connected, machineBusy, status);
+            if (_pathPlanningPane != null && !_pathPlanningPane.IsDisposed)
+            {
+                // The canvas shows the axes' position; a status that did not come back whole keeps the last one.
+                if (status.PosX.HasValue && status.PosY.HasValue)
+                {
+                    _pathPlanningPane.SetLivePosition(status.PosX, status.PosY);
+                }
+                else if (!connected)
+                {
+                    _pathPlanningPane.SetLivePosition(null, null);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The pad works while the link is up and nothing else owns the axes: not a motion program, and not
+        /// a homing cycle, whose moves a jog on the same motor would cut into.
+        /// </summary>
+        private void UpdateJogPad(bool connected, bool machineBusy, MachineStatus status)
+        {
+            bool homing = status.HomingState.HasValue && PmacHomingCycle.IsInProgress(status.HomingState.Value);
+            bool enabled = connected && !machineBusy && !homing;
+            if (!enabled && _jogEnabled)
+            {
+                _jog.StopAll(false);
+            }
+            _jogEnabled = enabled;
+            btnJogUp.Enabled = enabled;
+            btnJogDown.Enabled = enabled;
+            btnJogLeft.Enabled = enabled;
+            btnJogRight.Enabled = enabled;
+            numJogSpeed.Enabled = connected;
         }
 
         /// <summary>
@@ -805,9 +871,29 @@ namespace UpperComputer.Ui
             lblHomeFault.ForeColor = isFault ? ErrorRed : SystemColors.ControlText;
         }
 
+        /// <summary>
+        /// The deepest control along the logical ActiveControl chain. Win32 focus is unreliable here: the
+        /// canvas lives inside the planning pane, and a background process (or test host) cannot take the
+        /// foreground, so <see cref="Control.Focused"/> reads false even right after Focus().
+        /// </summary>
+        internal Control FocusedControl
+        {
+            get
+            {
+                Control current = ActiveControl;
+                while (current is ContainerControl container
+                    && container.ActiveControl != null
+                    && container.ActiveControl != current)
+                {
+                    current = container.ActiveControl;
+                }
+                return current;
+            }
+        }
+
         private bool IsTextInputFocused()
         {
-            return ActiveControl is TextBoxBase;
+            return FocusedControl is TextBoxBase;
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -817,6 +903,15 @@ namespace UpperComputer.Ui
                 return false;
             }
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        /// <summary>
+        /// Losing the window may lose the release of a jog button that is still held, so any jogging stops.
+        /// </summary>
+        protected override void OnDeactivate(EventArgs e)
+        {
+            _jog.StopAll(false);
+            base.OnDeactivate(e);
         }
 
         private void MainForm_KeyDown(object sender, KeyEventArgs e)
@@ -843,7 +938,7 @@ namespace UpperComputer.Ui
             {
                 canvasPanel1.CancelCurrent();
             }
-            else if (ActiveControl == canvasPanel1)
+            else if (FocusedControl == canvasPanel1)
             {
                 // 画布有焦点时 WASD / 方向键平移视图；输入条里打字不拦截
                 int step = 48;
@@ -930,18 +1025,11 @@ namespace UpperComputer.Ui
                 }
             }
             timer1.Stop();
-            if (_jogDebugForm != null && !_jogDebugForm.IsDisposed)
-            {
-                _jogDebugForm.StopMotionBeforeDisconnect();
-                _jogDebugForm.Close();
-            }
-            if (_pathPlanningForm != null && !_pathPlanningForm.IsDisposed)
-            {
-                _pathPlanningForm.Close();
-            }
+            // The program first: #nJ/ cannot stop it. Both are sent before the link goes down.
+            StopMachineMotion();
+            _jog.StopAll(false);
             _service.Disconnect();
             base.OnFormClosing(e);
         }
     }
 }
-

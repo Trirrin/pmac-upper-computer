@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using UpperComputer.Models;
+using UpperComputer.Models.PathPlanning;
 using UpperComputer.Services;
 
 namespace UpperComputer.Ui
@@ -28,7 +29,108 @@ namespace UpperComputer.Ui
     {
         public List<GeoShape> Shapes { get; } = new List<GeoShape>();
 
-        public CoordinateMapper Mapper { get; set; }
+        private CoordinateMapper _mapper = new CoordinateMapper(new MapConfig());
+        private bool _stageFlipsY = true;
+
+        /// <summary>
+        /// The pixel mapping. The canvas draws +Y downwards whatever the config says, turning a Y-up
+        /// mapper over without moving any drawing point.
+        /// </summary>
+        public CoordinateMapper Mapper
+        {
+            get { return _mapper; }
+            set
+            {
+                _mapper = value ?? new CoordinateMapper(new MapConfig());
+                AdoptMapper();
+                Invalidate();
+            }
+        }
+
+        // The planning pane's overlay, drawn over the shapes; fitting the view takes the stage in.
+        private PathOverlay _planOverlay;
+
+        /// <summary>
+        /// Whether the stage's +Y lies where the drawing's -Y does, so an unplanned drawing is shown
+        /// the stage's way up already; a plan decides this itself through its mapping.
+        /// </summary>
+        public bool StageFlipsY
+        {
+            get { return _stageFlipsY; }
+            set
+            {
+                _stageFlipsY = value;
+                ShowStageFrame(true);
+                Invalidate();
+            }
+        }
+
+        /// <summary>
+        /// The frame the scale reads: the plan's drawing-to-machine map, so the axes cross at the machine
+        /// origin and the ticks agree with the limit frames and the tool; without a plan only the stage's
+        /// way up.
+        /// </summary>
+        private Affine2D ScaleFrame()
+        {
+            MotionPlan plan = _planOverlay != null ? _planOverlay.Plan : null;
+            WorkspaceTransform transform = plan != null ? plan.Transform : null;
+            if (transform != null)
+            {
+                return Affine2D.FromPointMap(transform.TransformPoint);
+            }
+            return _stageFlipsY ? Affine2D.MirrorY : Affine2D.Identity;
+        }
+
+        /// <summary>
+        /// Puts the drawing into the frame the scale reads, keeping the drawing point at the view centre
+        /// where it is, so a new plan moves the stage frame and not the drawing under the cursor.
+        /// </summary>
+        private void ShowStageFrame(bool keepDrawingInPlace)
+        {
+            GeoPoint held = keepDrawingInPlace && Width > 0 && Height > 0
+                ? _mapper.PixelToMachine(new GeoPoint(Width / 2.0, Height / 2.0))
+                : null;
+            _mapper.Config.Model = ScaleFrame();
+            if (held != null)
+            {
+                CentreViewOn(_mapper.DrawingToView(held));
+            }
+        }
+
+        // A mapper from elsewhere brings its own idea of which way +Y points; the canvas answers that
+        // itself, and the stage frame takes the place of whatever model it carried.
+        private void AdoptMapper()
+        {
+            _mapper.Config.YFlip = false;
+            ShowStageFrame(false);
+        }
+
+        private void CentreViewOn(GeoPoint view)
+        {
+            Mapper.Config.OriginX = Width / 2.0 - view.X * Mapper.Config.Scale;
+            Mapper.Config.OriginY = Height / 2.0 - view.Y * Mapper.Config.Scale;
+        }
+
+        public void SetPlanOverlay(PathOverlay overlay)
+        {
+            if (_planOverlay != null)
+            {
+                _planOverlay.Changed -= PlanOverlayChanged;
+            }
+            _planOverlay = overlay;
+            if (_planOverlay != null)
+            {
+                _planOverlay.Changed += PlanOverlayChanged;
+            }
+            ShowStageFrame(true);
+            Invalidate();
+        }
+
+        private void PlanOverlayChanged()
+        {
+            ShowStageFrame(true);
+            Invalidate();
+        }
 
         public bool ShowGrid { get; set; }
 
@@ -225,28 +327,43 @@ namespace UpperComputer.Ui
         public void SetView(double cx, double cy, double scale)
         {
             Mapper.Config.Scale = Math.Max(0.001, Math.Min(scale, 500));
-            ApplyOriginForCenter(cx, cy);
+            CentreViewOn(new GeoPoint(cx, cy));
             RefreshSnapAfterViewChange();
             Invalidate();
         }
 
+        /// <summary>
+        /// Fits the drawing into the view, the stage on an empty canvas, so the limit frames are in sight
+        /// from the start; with neither it restores the default view.
+        /// </summary>
         public void FitToView()
         {
-            if (Shapes.Count == 0)
-            {
-                ResetView();
-                return;
-            }
             double minX = double.MaxValue, minY = double.MaxValue;
             double maxX = double.MinValue, maxY = double.MinValue;
+            bool any = false;
+            // The bounds are taken in the frame the scale reads, so a drawing turned on the stage still fits.
             foreach (GeoShape s in Shapes)
             {
                 double l, b, r, t;
                 GeometryAdvisor.GetBounds(s, out l, out b, out r, out t);
-                minX = Math.Min(minX, l);
-                minY = Math.Min(minY, b);
-                maxX = Math.Max(maxX, r);
-                maxY = Math.Max(maxY, t);
+                IncludeInView(l, b, ref minX, ref minY, ref maxX, ref maxY);
+                IncludeInView(r, b, ref minX, ref minY, ref maxX, ref maxY);
+                IncludeInView(r, t, ref minX, ref minY, ref maxX, ref maxY);
+                IncludeInView(l, t, ref minX, ref minY, ref maxX, ref maxY);
+                any = true;
+            }
+            if (!any)
+            {
+                double sxMin, syMin, sxMax, syMax;
+                if (_planOverlay == null || !_planOverlay.TryGetStageBounds(out sxMin, out syMin, out sxMax, out syMax))
+                {
+                    ResetView();
+                    return;
+                }
+                minX = sxMin;
+                minY = syMin;
+                maxX = sxMax;
+                maxY = syMax;
             }
             double w = Math.Max(maxX - minX, 1e-6);
             double h = Math.Max(maxY - minY, 1e-6);
@@ -257,11 +374,18 @@ namespace UpperComputer.Ui
             // 下限放到 0.001 px/mm：真实工厂图纸常有上万毫米跨度，钳在 0.05 会只显示中间一小块
             scale = Math.Max(0.001, Math.Min(scale, 500));
             Mapper.Config.Scale = scale;
-            double cx = (minX + maxX) / 2.0;
-            double cy = (minY + maxY) / 2.0;
-            ApplyOriginForCenter(cx, cy);
+            CentreViewOn(new GeoPoint((minX + maxX) / 2.0, (minY + maxY) / 2.0));
             RefreshSnapAfterViewChange();
             Invalidate();
+        }
+
+        private void IncludeInView(double x, double y, ref double minX, ref double minY, ref double maxX, ref double maxY)
+        {
+            GeoPoint v = Mapper.DrawingToView(new GeoPoint(x, y));
+            minX = Math.Min(minX, v.X);
+            minY = Math.Min(minY, v.Y);
+            maxX = Math.Max(maxX, v.X);
+            maxY = Math.Max(maxY, v.Y);
         }
 
         public void ResetView()
@@ -273,26 +397,14 @@ namespace UpperComputer.Ui
             Invalidate();
         }
 
-        private void ApplyOriginForCenter(double cx, double cy)
-        {
-            double px = Width / 2.0;
-            double py = Height / 2.0;
-            Mapper.Config.OriginX = px - cx * Mapper.Config.Scale;
-            Mapper.Config.OriginY = Mapper.Config.YFlip
-                ? py + cy * Mapper.Config.Scale
-                : py - cy * Mapper.Config.Scale;
-        }
-
         private void ZoomAt(Point px, double factor)
         {
-            GeoPoint before = Mapper.PixelToMachine(new GeoPoint(px.X, px.Y));
+            GeoPoint before = Mapper.PixelToView(new GeoPoint(px.X, px.Y));
             double s = Mapper.Config.Scale * factor;
             s = Math.Max(0.001, Math.Min(s, 500));
             Mapper.Config.Scale = s;
             Mapper.Config.OriginX = px.X - before.X * s;
-            Mapper.Config.OriginY = Mapper.Config.YFlip
-                ? px.Y + before.Y * s
-                : px.Y - before.Y * s;
+            Mapper.Config.OriginY = px.Y - before.Y * s;
             RefreshSnapAfterViewChange();
             Invalidate();
         }
@@ -479,7 +591,7 @@ namespace UpperComputer.Ui
 
             if (_tool == ToolMode.Freehand && _dragging)
             {
-                double minStepMm = 3.0 / Math.Max(Mapper.Config.Scale, 1e-6);
+                double minStepMm = 3.0 / Math.Max(Mapper.PixelsPerDrawingMm, 1e-6);
                 if (_freehandPoints.Count == 0 || Distance(_freehandPoints[_freehandPoints.Count - 1], _dragCurMm) >= minStepMm)
                 {
                     _freehandPoints.Add(_dragCurMm);
@@ -665,7 +777,7 @@ namespace UpperComputer.Ui
             if (_tool == ToolMode.Line)
             {
                 double d = Distance(_dragStartMm, end);
-                if (d * Mapper.Config.Scale > 3)
+                if (d * Mapper.PixelsPerDrawingMm > 3)
                 {
                     PushUndo();
                     AddShape(new LineShape
@@ -680,8 +792,8 @@ namespace UpperComputer.Ui
             }
             else if (_tool == ToolMode.Rectangle)
             {
-                if (Math.Abs(end.X - _dragStartMm.X) * Mapper.Config.Scale > 3 &&
-                    Math.Abs(end.Y - _dragStartMm.Y) * Mapper.Config.Scale > 3)
+                if (Math.Abs(end.X - _dragStartMm.X) * Mapper.PixelsPerDrawingMm > 3 &&
+                    Math.Abs(end.Y - _dragStartMm.Y) * Mapper.PixelsPerDrawingMm > 3)
                 {
                     PushUndo();
                     AddShape(new RectangleShape
@@ -699,12 +811,12 @@ namespace UpperComputer.Ui
                 double r = Distance(_dragStartMm, end);
                 string notice;
                 double snapped;
-                if (GeometryAdvisor.TryTangent(_dragStartMm, r, Shapes, 8.0 / Math.Max(Mapper.Config.Scale, 1e-6), out snapped, out notice))
+                if (GeometryAdvisor.TryTangent(_dragStartMm, r, Shapes, 8.0 / Math.Max(Mapper.PixelsPerDrawingMm, 1e-6), out snapped, out notice))
                 {
                     r = snapped;
                     SetNotice(notice);
                 }
-                if (r * Mapper.Config.Scale > 3)
+                if (r * Mapper.PixelsPerDrawingMm > 3)
                 {
                     PushUndo();
                     AddShape(new CircleShape
@@ -720,7 +832,7 @@ namespace UpperComputer.Ui
             else if (_tool == ToolMode.Star)
             {
                 double outerR = Distance(_dragStartMm, end);
-                if (outerR * Mapper.Config.Scale > 3)
+                if (outerR * Mapper.PixelsPerDrawingMm > 3)
                 {
                     double startAngle = Math.Atan2(end.Y - _dragStartMm.Y, end.X - _dragStartMm.X);
                     PolylineShape star = ShapeBuilder.CreateStar(
@@ -745,9 +857,9 @@ namespace UpperComputer.Ui
                 {
                     _freehandPoints.Add(end);
                 }
-                if (_freehandPoints.Count >= 2 && PathLength(_freehandPoints) * Mapper.Config.Scale > 3)
+                if (_freehandPoints.Count >= 2 && PathLength(_freehandPoints) * Mapper.PixelsPerDrawingMm > 3)
                 {
-                    double epsMm = 0.75 / Math.Max(Mapper.Config.Scale, 1e-6);
+                    double epsMm = 0.75 / Math.Max(Mapper.PixelsPerDrawingMm, 1e-6);
                     PushUndo();
                     PolylineShape pl = new PolylineShape
                     {
@@ -844,6 +956,17 @@ namespace UpperComputer.Ui
             RaiseSelectionChanged();
         }
 
+        /// <summary>
+        /// Adds a shape typed into the coordinate input: its numbers are in the frame the scale reads, so
+        /// it is folded back into drawing coordinates first.
+        /// </summary>
+        public void AddShapeFromCoordinateInput(GeoShape shape)
+        {
+            List<GeoShape> folded = new List<GeoShape> { shape };
+            ShapeSimilarity.Apply(folded, Mapper.Config.Model.Inverse);
+            AddShapeCommand(folded[0]);
+        }
+
         private static string PrefixOf(ShapeType type)
         {
             switch (type)
@@ -863,7 +986,9 @@ namespace UpperComputer.Ui
             GeometryAdvisor.GetBounds(shape, out l, out b, out r, out t);
             GeoPoint p1 = Mapper.MachineToPixel(new GeoPoint(l, t));
             GeoPoint p2 = Mapper.MachineToPixel(new GeoPoint(r, b));
-            if (p1.X < 8 || p1.Y < 8 || p2.X > Width - 8 || p2.Y > Height - 8)
+            double top = Math.Min(p1.Y, p2.Y);
+            double bottom = Math.Max(p1.Y, p2.Y);
+            if (p1.X < 8 || top < 8 || p2.X > Width - 8 || bottom > Height - 8)
             {
                 FitToView();
             }
@@ -877,16 +1002,18 @@ namespace UpperComputer.Ui
 
         private double SnapToleranceMm()
         {
-            return 8.0 / Math.Max(Mapper.Config.Scale, 1e-6);
+            return 8.0 / Math.Max(Mapper.PixelsPerDrawingMm, 1e-6);
         }
 
+        // The grid is drawn in the frame the scale reads, so the snap rounds the point there.
         private GeoPoint ApplyGridSnap(GeoPoint m)
         {
             if (SnapToGrid && GridStepMm > 0)
             {
-                return new GeoPoint(
-                    Math.Round(m.X / GridStepMm) * GridStepMm,
-                    Math.Round(m.Y / GridStepMm) * GridStepMm);
+                GeoPoint v = Mapper.DrawingToView(m);
+                return Mapper.ViewToDrawing(new GeoPoint(
+                    Math.Round(v.X / GridStepMm) * GridStepMm,
+                    Math.Round(v.Y / GridStepMm) * GridStepMm));
             }
             return m;
         }
@@ -895,7 +1022,8 @@ namespace UpperComputer.Ui
         {
             exactMm = Mapper.PixelToMachine(new GeoPoint(px.X, px.Y));
             double tolMm = SnapToleranceMm();
-            SnapResult snap = GeometryAdvisor.Probe(exactMm, Shapes, tolMm);
+            // The notices quote the line the point snaps to, in the numbers the scale shows.
+            SnapResult snap = GeometryAdvisor.Probe(exactMm, Shapes, tolMm, Mapper.DrawingToView);
 
             if (_tool == ToolMode.Polyline && _polyPoints.Count >= 2)
             {
@@ -970,7 +1098,7 @@ namespace UpperComputer.Ui
             double ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / d;
             double uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / d;
             double r = Math.Sqrt((ax - ux) * (ax - ux) + (ay - uy) * (ay - uy));
-            if (r * Mapper.Config.Scale < 3)
+            if (r * Mapper.PixelsPerDrawingMm < 3)
             {
                 return null;
             }
@@ -1021,7 +1149,7 @@ namespace UpperComputer.Ui
 
         private GeoShape HitTest(Point px)
         {
-            double tolMm = 7.0 / Math.Max(Mapper.Config.Scale, 1e-6);
+            double tolMm = 7.0 / Math.Max(Mapper.PixelsPerDrawingMm, 1e-6);
             GeoPoint m = Mapper.PixelToMachine(new GeoPoint(px.X, px.Y));
             GeoShape best = null;
             double bestD = double.MaxValue;
@@ -1132,6 +1260,7 @@ namespace UpperComputer.Ui
             {
                 DrawShape(g, shape, shape == _selected);
             }
+            DrawPlanOverlay(g);
             DrawPreview(g);
             if (ShowMouseReadout && _mouseInside)
             {
@@ -1139,10 +1268,32 @@ namespace UpperComputer.Ui
             }
         }
 
+        /// <summary>
+        /// Draws the planning pane's overlay over the shapes. The scale frame is the plan's machine frame,
+        /// so machine millimetres go straight to pixels.
+        /// </summary>
+        private void DrawPlanOverlay(Graphics g)
+        {
+            if (_planOverlay == null || _planOverlay.Plan == null || _planOverlay.Plan.Transform == null)
+            {
+                return;
+            }
+            CoordinateMapper mapper = Mapper;
+            _planOverlay.Draw(
+                g,
+                new RectangleF(0f, 0f, Width, Height),
+                (mx, my) =>
+                {
+                    GeoPoint px = mapper.ViewToPixel(new GeoPoint(mx, my));
+                    return new PointF((float)px.X, (float)px.Y);
+                });
+        }
+
         /// <summary>坐标轴：X/Y 轴、箭头、原点 O 标记，以及随缩放自适应的刻度与刻度值。</summary>
         private void DrawAxes(Graphics g)
         {
-            GeoPoint origin = Mapper.MachineToPixel(new GeoPoint(0, 0));
+            CoordinateMapper mapper = Mapper;
+            GeoPoint origin = mapper.ViewToPixel(new GeoPoint(0, 0));
             float ox = (float)origin.X;
             float oy = (float)origin.Y;
             bool hasX = oy >= -1 && oy <= Height + 1;
@@ -1153,8 +1304,8 @@ namespace UpperComputer.Ui
             }
 
             double step = NiceStep(58);
-            GeoPoint lo = Mapper.PixelToMachine(new GeoPoint(0, Height));
-            GeoPoint hi = Mapper.PixelToMachine(new GeoPoint(Width, 0));
+            GeoPoint lo = mapper.PixelToView(new GeoPoint(0, Height));
+            GeoPoint hi = mapper.PixelToView(new GeoPoint(Width, 0));
             double xmin = Math.Min(lo.X, hi.X);
             double xmax = Math.Max(lo.X, hi.X);
             double ymin = Math.Min(lo.Y, hi.Y);
@@ -1187,7 +1338,7 @@ namespace UpperComputer.Ui
                         {
                             continue;
                         }
-                        float px = (float)Mapper.MachineToPixel(new GeoPoint(v, 0)).X;
+                        float px = (float)mapper.ViewToPixel(new GeoPoint(v, 0)).X;
                         g.DrawLine(tick, px, oy, px, oy - 5);
                         string s = FormatTick(v, step);
                         if (s.Length == 0)
@@ -1206,9 +1357,19 @@ namespace UpperComputer.Ui
                 if (hasY)
                 {
                     g.DrawLine(axis, ox, 0, ox, Height - 1);
-                    g.DrawLine(thin, ox, 0, ox - 4.5f, 10);
-                    g.DrawLine(thin, ox, 0, ox + 4.5f, 10);
-                    g.DrawString("Y", AxisFont, label, ox + 7, 4);
+                    // +Y runs down the canvas: the arrow follows it and the letter sits at the bottom.
+                    bool yDown = !mapper.Config.YFlip;
+                    if (yDown)
+                    {
+                        g.DrawLine(thin, ox, Height - 1, ox - 4.5f, Height - 10);
+                        g.DrawLine(thin, ox, Height - 1, ox + 4.5f, Height - 10);
+                    }
+                    else
+                    {
+                        g.DrawLine(thin, ox, 0, ox - 4.5f, 10);
+                        g.DrawLine(thin, ox, 0, ox + 4.5f, 10);
+                    }
+                    g.DrawString("Y", AxisFont, label, ox + 7, yDown ? Height - 20 : 4);
 
                     // Y 轴刻度：短线向右 + 数值，右侧放不下就放左侧
                     for (double v = Math.Ceiling(ymin / step) * step; v <= ymax + 1e-9; v += step)
@@ -1217,7 +1378,7 @@ namespace UpperComputer.Ui
                         {
                             continue;
                         }
-                        float py = (float)Mapper.MachineToPixel(new GeoPoint(0, v)).Y;
+                        float py = (float)mapper.ViewToPixel(new GeoPoint(0, v)).Y;
                         g.DrawLine(tick, ox, py, ox + 5, py);
                         string s = FormatTick(v, step);
                         if (s.Length == 0)
@@ -1280,7 +1441,7 @@ namespace UpperComputer.Ui
         /// <summary>光标旁的实时机床坐标读数，靠近右/下边界时自动翻到左侧/上方。</summary>
         private void DrawMouseReadout(Graphics g)
         {
-            GeoPoint mm = Mapper.PixelToMachine(new GeoPoint(_cursorPx.X, _cursorPx.Y));
+            GeoPoint mm = Mapper.PixelToView(new GeoPoint(_cursorPx.X, _cursorPx.Y));
             string text = string.Format("X={0:F2}  Y={1:F2}", mm.X, mm.Y);
 
             using (Brush back = new SolidBrush(Color.FromArgb(238, 255, 255, 255)))
@@ -1324,8 +1485,8 @@ namespace UpperComputer.Ui
                 px = step * Mapper.Config.Scale;
             }
 
-            GeoPoint leftBottom = Mapper.PixelToMachine(new GeoPoint(0, Height));
-            GeoPoint rightTop = Mapper.PixelToMachine(new GeoPoint(Width, 0));
+            GeoPoint leftBottom = Mapper.PixelToView(new GeoPoint(0, Height));
+            GeoPoint rightTop = Mapper.PixelToView(new GeoPoint(Width, 0));
             double x0 = Math.Min(leftBottom.X, rightTop.X);
             double x1 = Math.Max(leftBottom.X, rightTop.X);
             double y0 = Math.Min(leftBottom.Y, rightTop.Y);
@@ -1337,15 +1498,13 @@ namespace UpperComputer.Ui
                 double startX = Math.Floor(x0 / step) * step;
                 for (double x = startX; x <= x1; x += step)
                 {
-                    GeoPoint p1 = Mapper.MachineToPixel(new GeoPoint(x, y0));
-                    GeoPoint p2 = Mapper.MachineToPixel(new GeoPoint(x, y1));
-                    g.DrawLine(Math.Abs(x) < step * 0.001 ? axis : pen,
-                        (float)p1.X, 0, (float)p1.X, Height);
+                    float screenX = (float)Mapper.ViewToPixel(new GeoPoint(x, y0)).X;
+                    g.DrawLine(Math.Abs(x) < step * 0.001 ? axis : pen, screenX, 0, screenX, Height);
                 }
                 double startY = Math.Floor(y0 / step) * step;
                 for (double y = startY; y <= y1; y += step)
                 {
-                    GeoPoint p = Mapper.MachineToPixel(new GeoPoint(x0, y));
+                    GeoPoint p = Mapper.ViewToPixel(new GeoPoint(x0, y));
                     g.DrawLine(Math.Abs(y) < step * 0.001 ? axis : pen,
                         0, (float)p.Y, Width, (float)p.Y);
                 }
@@ -1381,7 +1540,7 @@ namespace UpperComputer.Ui
                     {
                         CircleShape c = (CircleShape)shape;
                         GeoPoint ctr = Mapper.MachineToPixel(c.Center);
-                        double r = c.Radius * Mapper.Config.Scale;
+                        double r = c.Radius * Mapper.PixelsPerDrawingMm;
                         g.DrawEllipse(pen, (float)(ctr.X - r), (float)(ctr.Y - r), (float)(2 * r), (float)(2 * r));
                         if (selected)
                         {
@@ -1504,9 +1663,9 @@ namespace UpperComputer.Ui
                     else if (_tool == ToolMode.Circle)
                     {
                         GeoPoint c = Mapper.MachineToPixel(_dragStartMm);
-                        double r = Distance(_dragStartMm, _dragCurMm) * Mapper.Config.Scale;
+                        double r = Distance(_dragStartMm, _dragCurMm) * Mapper.PixelsPerDrawingMm;
                         g.DrawEllipse(pen, (float)(c.X - r), (float)(c.Y - r), (float)(2 * r), (float)(2 * r));
-                        DrawTip(g, string.Format("R{0:F2}", r / Math.Max(Mapper.Config.Scale, 1e-6)), Mapper.MachineToPixel(_dragCurMm));
+                        DrawTip(g, string.Format("R{0:F2}", r / Math.Max(Mapper.PixelsPerDrawingMm, 1e-6)), Mapper.MachineToPixel(_dragCurMm));
                     }
                     else if (_tool == ToolMode.Star)
                     {

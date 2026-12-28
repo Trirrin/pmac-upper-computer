@@ -9,6 +9,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using UpperComputer.Models;
 using UpperComputer.Models.PathPlanning;
 using UpperComputer.Services.PathPlanning;
+using UpperComputer.Models;
+using UpperComputer.Models.PathPlanning;
+using UpperComputer.Services;
 using UpperComputer.Tests.Helpers;
 using UpperComputer.Ui;
 
@@ -26,7 +29,10 @@ namespace UpperComputer.Tests.Ui
         {
             public readonly FakePmacService Pmac = new FakePmacService();
             public readonly List<GeoShape> Shapes = new List<GeoShape>();
-            public readonly PathPlanningForm Form;
+            public readonly PathPlanningPane Form;
+            public readonly PaneHost Host;
+            /// <summary>The shared canvas the main window would host inside the pane; overlays render here.</summary>
+            public readonly CanvasPanel Canvas = new CanvasPanel { Mapper = new CoordinateMapper(new MapConfig()) };
             public FakePmacController Controller;
             public List<string> OverwritePrompts;
             public long NowMs;
@@ -36,10 +42,12 @@ namespace UpperComputer.Tests.Ui
             {
                 Controller = new FakePmacController(Pmac);
                 OverwritePrompts = new List<string>();
-                Form = new PathPlanningForm(
+                // The canvas goes into the pane the way MainForm puts it there, so the overlay is wired
+                // through the production path and the green/dark path assertions read what it draws.
+                Form = new PathPlanningPane(
                     delegate { return Shapes; },
                     Pmac,
-                    null,
+                    Canvas,
                     null,
                     message =>
                     {
@@ -48,11 +56,14 @@ namespace UpperComputer.Tests.Ui
                     },
                     _settings.GetPath(MachineSettingsStore.FileName),
                     () => NowMs);
-                Form.ShowInTaskbar = false;
-                Form.Opacity = 0;
-                Form.Show();
+                Host = new PaneHost(Form);
+                Canvas.Dock = DockStyle.Fill;
+                Form.CanvasHost.Controls.Add(Canvas);
                 Shapes.Add(new CircleShape { Center = new GeoPoint(40, 40), Radius = 15 });
                 Form.Replan();
+                // The overlay draws where the shapes are; fit the view so it lands inside the canvas.
+                Canvas.Shapes.AddRange(Shapes);
+                Canvas.FitToView();
             }
 
             /// <summary>Connects with the axes homed, idle, and at the plan's start point.</summary>
@@ -141,15 +152,24 @@ namespace UpperComputer.Tests.Ui
 
             public void Dispose()
             {
-                Form.Dispose();
+                Host.Dispose();
                 _settings.Dispose();
             }
         }
 
-        private static void PressEscape(Form form)
+        // Esc moved to ProcessCmdKey when the workbench became a UserControl: a UserControl has no
+        // KeyPreview, so the command-key pass is the reliable interception point.
+        private static bool PressEscape(ContainerControl control)
         {
-            MethodInfo onKeyDown = typeof(Form).GetMethod("OnKeyDown", BindingFlags.Instance | BindingFlags.NonPublic);
-            onKeyDown.Invoke(form, new object[] { new KeyEventArgs(Keys.Escape) });
+            MethodInfo processCmdKey = typeof(Control).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic);
+            Message msg = new Message
+            {
+                HWnd = control.ActiveControl != null ? control.ActiveControl.Handle : control.Handle,
+                Msg = 0x0100, // WM_KEYDOWN
+                WParam = (IntPtr)Keys.Escape
+            };
+            object[] args = { msg, Keys.Escape };
+            return (bool)processCmdKey.Invoke(control, args);
         }
 
         [TestMethod]
@@ -227,13 +247,13 @@ namespace UpperComputer.Tests.Ui
                 StringAssert.Contains(bench.Form.RunInfoLabel.Text, "尚无实机轨迹");
                 Assert.AreEqual(string.Empty, bench.Form.SamplingLabel.Text);
                 Assert.AreEqual(string.Empty, bench.Form.WorstDeviationLabel.Text);
-                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsNull(bench.Form.Overlay.MeasuredTrajectory);
 
                 bench.Connect();
                 bench.StartProgram();
 
                 Assert.IsNull(bench.Form.MachineReport, "The record is sealed when the run ends.");
-                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsNull(bench.Form.Overlay.MeasuredTrajectory);
                 Assert.IsTrue(bench.Controller.IsGathering);
 
                 FakeStage.SetMoving(bench.Pmac, false);
@@ -292,11 +312,11 @@ namespace UpperComputer.Tests.Ui
                 StringAssert.Contains(bench.Form.WorstDeviationLabel.Text, "直线");
                 Assert.IsTrue(bench.Form.ExportMachineCsvButton.Enabled);
 
-                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(report.Record.Samples, bench.Form.Overlay.MeasuredTrajectory);
                 Assert.AreSame(report.Deviations, bench.Form.MachineComparisonChart.MeasuredDeviations);
                 Assert.AreSame(report.Record.Plan, bench.Form.MachineComparisonChart.Plan);
-                PathPlanningFormTests.RenderControlToBitmap(bench.Form.Viewport);
-                PathPlanningFormTests.RenderControlToBitmap(bench.Form.MachineComparisonChart);
+                PathPlanningPaneTests.RenderControlToBitmap(bench.Canvas);
+                PathPlanningPaneTests.RenderControlToBitmap(bench.Form.MachineComparisonChart);
             }
         }
 
@@ -349,7 +369,7 @@ namespace UpperComputer.Tests.Ui
 
                 Assert.AreSame(report, bench.Form.MachineReport);
                 Assert.AreNotSame(ran, bench.Form.CurrentPlan);
-                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsNull(bench.Form.Overlay.MeasuredTrajectory);
                 Assert.AreSame(ran, bench.Form.MachineComparisonChart.Plan, "The chart keeps showing the plan that was run.");
                 StringAssert.Contains(bench.Form.RunInfoLabel.Text, "当前规划已变更");
                 Assert.IsTrue(bench.Form.ExportMachineCsvButton.Enabled);
@@ -357,7 +377,7 @@ namespace UpperComputer.Tests.Ui
         }
 
         [TestMethod]
-        public void MeasuredPath_IsDrawnInTheViewportOnlyWhileTheCheckBoxIsSet()
+        public void MeasuredPath_IsDrawnOnTheCanvasOnlyWhileTheCheckBoxIsSet()
         {
             using (Workbench bench = new Workbench(message => true))
             {
@@ -366,44 +386,44 @@ namespace UpperComputer.Tests.Ui
                 bench.RunToTheEnd();
                 MachineTrajectoryReport report = bench.Form.MachineReport;
                 Assert.IsNotNull(report, bench.Form.MachineStatusLabel.Text);
-                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(report.Record.Samples, bench.Form.Overlay.MeasuredTrajectory);
 
                 bench.Form.MeasuredOverlayCheckBox.Checked = false;
-                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsNull(bench.Form.Overlay.MeasuredTrajectory);
 
                 bench.Form.MeasuredOverlayCheckBox.Checked = true;
-                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(report.Record.Samples, bench.Form.Overlay.MeasuredTrajectory);
             }
         }
 
         [TestMethod]
-        public void Viewport_ShowsInGreenHowFarTheAxesHaveGotAlongThePlan_AndKeepsItWhereTheyStopped()
+        public void Canvas_ShowsInGreenHowFarTheAxesHaveGotAlongThePlan_AndKeepsItWhereTheyStopped()
         {
             using (Workbench bench = new Workbench(message => true))
             {
-                PathViewportControl viewport = bench.Form.Viewport;
                 List<TrajectorySample> cutting = bench.Form.CurrentPlan.SimulatedTrajectory.Where(s => !s.IsRapid).ToList();
                 TrajectorySample quarter = cutting[cutting.Count / 4];
                 TrajectorySample threeQuarters = cutting[cutting.Count * 3 / 4];
+                WorkspaceTransform transform = bench.Form.CurrentPlan.Transform;
 
                 bench.Connect();
                 bench.StartProgram();
-                PathPlanningFormTests.AssertPathColour(viewport, quarter, false, "The program has just started.");
+                PathPlanningPaneTests.AssertPathColour(bench.Canvas, transform, quarter, false, "The program has just started.");
 
                 bench.AdvanceTo(cutting[cutting.Count / 2].TimeMs);
-                PathPlanningFormTests.AssertPathColour(viewport, quarter, true, "The axes are half way along the plan.");
-                PathPlanningFormTests.AssertPathColour(viewport, threeQuarters, false, "The axes are half way along the plan.");
+                PathPlanningPaneTests.AssertPathColour(bench.Canvas, transform, quarter, true, "The axes are half way along the plan.");
+                PathPlanningPaneTests.AssertPathColour(bench.Canvas, transform, threeQuarters, false, "The axes are half way along the plan.");
 
                 FakeStage.SetMoving(bench.Pmac, false);
                 bench.Form.MachineStopButton.PerformClick();
                 Assert.IsFalse(bench.Form.IsMachineMotionActive, bench.Form.MachineStatusLabel.Text);
-                PathPlanningFormTests.AssertPathColour(viewport, quarter, true, "The program stopped half way.");
-                PathPlanningFormTests.AssertPathColour(viewport, threeQuarters, false, "The program stopped half way.");
+                PathPlanningPaneTests.AssertPathColour(bench.Canvas, transform, quarter, true, "The program stopped half way.");
+                PathPlanningPaneTests.AssertPathColour(bench.Canvas, transform, threeQuarters, false, "The program stopped half way.");
             }
         }
 
         [TestMethod]
-        public void Viewport_ShowsTheWholePathInGreenOnceARunHasEnded()
+        public void Canvas_ShowsTheWholePathInGreenOnceARunHasEnded()
         {
             using (Workbench bench = new Workbench(message => true))
             {
@@ -415,8 +435,9 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsTrue(report.Record.CompletedNormally);
 
                 List<TrajectorySample> cutting = bench.Form.CurrentPlan.SimulatedTrajectory.Where(s => !s.IsRapid).ToList();
-                PathPlanningFormTests.AssertPathColour(bench.Form.Viewport, cutting[cutting.Count / 4], true, "The run is over.");
-                PathPlanningFormTests.AssertPathColour(bench.Form.Viewport, cutting[cutting.Count * 3 / 4], true, "The run is over.");
+                WorkspaceTransform transform = bench.Form.CurrentPlan.Transform;
+                PathPlanningPaneTests.AssertPathColour(bench.Canvas, transform, cutting[cutting.Count / 4], true, "The run is over.");
+                PathPlanningPaneTests.AssertPathColour(bench.Canvas, transform, cutting[cutting.Count * 3 / 4], true, "The run is over.");
             }
         }
 
@@ -437,7 +458,7 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsGreaterThan(0, report.Record.Samples.Count);
                 Assert.IsLessThan(bench.TotalTimeMs, report.Record.DurationMs + bench.SamplePeriodMs * 2);
                 StringAssert.Contains(bench.Form.RunInfoLabel.Text, "提前结束");
-                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(report.Record.Samples, bench.Form.Overlay.MeasuredTrajectory);
                 Assert.IsFalse(bench.Controller.IsGathering);
                 Assert.AreEqual(0, bench.Controller.GatherBufferWords);
             }
@@ -488,7 +509,7 @@ namespace UpperComputer.Tests.Ui
                 Assert.AreSame(report, bench.Form.MachineReport, "A run that was not recorded leaves the last record as it was.");
                 Assert.AreNotEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
                 Assert.IsTrue(bench.Form.ExportMachineCsvButton.Enabled);
-                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(report.Record.Samples, bench.Form.Overlay.MeasuredTrajectory);
                 Assert.IsFalse(bench.Controller.IsGathering);
                 Assert.AreEqual("$8000A5", bench.Controller.GatherSetting("I5001"));
             }
@@ -509,7 +530,7 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsNull(bench.Form.MachineReport, bench.Form.MachineStatusLabel.Text);
                 Assert.AreNotEqual(ErrorRed, bench.Form.MachineStatusLabel.ForeColor);
                 Assert.IsFalse(bench.Form.ExportMachineCsvButton.Enabled);
-                Assert.IsNull(bench.Form.Viewport.MeasuredTrajectory);
+                Assert.IsNull(bench.Form.Overlay.MeasuredTrajectory);
                 StringAssert.Contains(bench.Form.RunInfoLabel.Text, "未采集实机轨迹");
                 StringAssert.Contains(bench.Form.RunInfoLabel.Text, "误差分析");
             }
@@ -548,11 +569,11 @@ namespace UpperComputer.Tests.Ui
                 Assert.IsFalse(bench.Form.SamplingLabel.Text.Contains("缺"), bench.Form.SamplingLabel.Text);
                 Assert.AreEqual(4, bench.Form.MachineComparisonGrid.Rows.Count);
                 Assert.AreSame(report.Deviations, bench.Form.MachineComparisonChart.MeasuredDeviations);
-                Assert.AreSame(report.Record.Samples, bench.Form.Viewport.MeasuredTrajectory);
+                Assert.AreSame(report.Record.Samples, bench.Form.Overlay.MeasuredTrajectory);
                 Assert.IsFalse(bench.Controller.IsGathering);
                 Assert.AreEqual("$8000A5", bench.Controller.GatherSetting("I5001"));
-                PathPlanningFormTests.RenderControlToBitmap(bench.Form.MachineComparisonChart);
-                PathPlanningFormTests.RenderControlToBitmap(bench.Form.Viewport);
+                PathPlanningPaneTests.RenderControlToBitmap(bench.Form.MachineComparisonChart);
+                PathPlanningPaneTests.RenderControlToBitmap(bench.Canvas);
             }
         }
 
@@ -696,24 +717,6 @@ namespace UpperComputer.Tests.Ui
 
                 // The parameter change made during the run takes effect once the run has ended.
                 Assert.AreNotSame(running, bench.Form.CurrentPlan);
-            }
-        }
-
-        [TestMethod]
-        public void ClosingTheWorkbench_WhileRunning_StopsTheProgram()
-        {
-            using (Workbench bench = new Workbench(message => true))
-            {
-                bench.Connect();
-                bench.Form.InstallButton.PerformClick();
-                bench.Form.MachineRunButton.PerformClick();
-
-                bench.Form.Close();
-
-                CollectionAssert.Contains(bench.Pmac.SentCommands, "&1\\");
-                CollectionAssert.Contains(bench.Pmac.SentCommands, "&1A");
-                Assert.AreEqual("0 0", bench.Pmac.VariableResponses["I190 I290"]);
-                Assert.IsFalse(bench.Form.IsMachineMotionActive);
             }
         }
 

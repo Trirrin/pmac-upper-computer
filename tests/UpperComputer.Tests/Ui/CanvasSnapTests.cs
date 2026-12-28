@@ -33,7 +33,9 @@ namespace UpperComputer.Tests.Ui
                 target.Points.Add(new GeoPoint(2705.1091, 2347.4026));
 
                 canvas.SetShapes(new GeoShape[] { nearby, target });
-                canvas.SetView(corner.X, corner.Y, 84.5);
+                // SetView takes the frame the scale reads; the corner is stored in the drawing's, +Y up.
+                GeoPoint cornerView = canvas.Mapper.DrawingToView(corner);
+                canvas.SetView(cornerView.X, cornerView.Y, 84.5);
                 canvas.Tool = ToolMode.Line;
 
                 GeoPoint cornerPx = canvas.Mapper.MachineToPixel(corner);
@@ -117,7 +119,8 @@ namespace UpperComputer.Tests.Ui
                 canvas.GridStepMm = 1.0;
                 GeoPoint tip = new GeoPoint(12.35, 18.65);
                 canvas.SetShapes(new GeoShape[] { CadTestFixtures.MakeLine(0, 0, tip.X, tip.Y) });
-                canvas.SetView(tip.X, tip.Y, 25.0);
+                GeoPoint tipView = canvas.Mapper.DrawingToView(tip);
+                canvas.SetView(tipView.X, tipView.Y, 25.0);
                 canvas.Tool = ToolMode.Line;
 
                 GeoPoint tipPx = canvas.Mapper.MachineToPixel(tip);
@@ -137,7 +140,8 @@ namespace UpperComputer.Tests.Ui
                 canvas.Width = 400;
                 canvas.Height = 300;
                 canvas.SnapToGrid = false;
-                canvas.SetView(15, 15, 25.0);
+                GeoPoint areaCentre = canvas.Mapper.DrawingToView(new GeoPoint(15, 15));
+                canvas.SetView(areaCentre.X, areaCentre.Y, 25.0);
                 canvas.Tool = ToolMode.Polyline;
 
                 GeoPoint p0Px = canvas.Mapper.MachineToPixel(new GeoPoint(10.3, 10.4));

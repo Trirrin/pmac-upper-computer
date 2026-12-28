@@ -44,7 +44,8 @@ namespace UpperComputer.Services
     /// </summary>
     public static class GeometryAdvisor
     {
-        public static SnapResult Probe(GeoPoint cursor, IList<GeoShape> shapes, double tolMm)
+        /// <param name="toDisplay">Puts points into the frame the canvas scale reads for the notices; null quotes them as given.</param>
+        public static SnapResult Probe(GeoPoint cursor, IList<GeoShape> shapes, double tolMm, Func<GeoPoint, GeoPoint> toDisplay = null)
         {
             SnapResult r = new SnapResult(cursor);
             if (shapes == null || shapes.Count == 0 || tolMm <= 0)
@@ -135,12 +136,22 @@ namespace UpperComputer.Services
                     }
                 }
             }
+            double Xof(double x, double y)
+            {
+                return toDisplay != null ? toDisplay(new GeoPoint(x, y)).X : x;
+            }
+
+            double Yof(double x, double y)
+            {
+                return toDisplay != null ? toDisplay(new GeoPoint(x, y)).Y : y;
+            }
+
             if (!double.IsNaN(xHit) && !double.IsNaN(yHit))
             {
                 r.Point = new GeoPoint(xHit, yHit);
                 r.HasPoint = true;
                 r.Kind = SnapKind.SameX;
-                r.Notice = string.Format("与{0}同一条 X={1:F2} 线，与{2}同一条 Y={3:F2} 线", xLabel, xHit, yLabel, yHit);
+                r.Notice = string.Format("与{0}同一条 X={1:F2} 线，与{2}同一条 Y={3:F2} 线", xLabel, Xof(xHit, yHit), yLabel, Yof(xHit, yHit));
                 return r;
             }
             if (!double.IsNaN(xHit))
@@ -148,7 +159,7 @@ namespace UpperComputer.Services
                 r.Point = new GeoPoint(xHit, cursor.Y);
                 r.HasPoint = true;
                 r.Kind = SnapKind.SameX;
-                r.Notice = string.Format("与{0}在同一竖直线上（X={1:F2}）", xLabel, xHit);
+                r.Notice = string.Format("与{0}在同一竖直线上（X={1:F2}）", xLabel, Xof(xHit, cursor.Y));
                 return r;
             }
             if (!double.IsNaN(yHit))
@@ -156,7 +167,7 @@ namespace UpperComputer.Services
                 r.Point = new GeoPoint(cursor.X, yHit);
                 r.HasPoint = true;
                 r.Kind = SnapKind.SameY;
-                r.Notice = string.Format("与{0}在同一水平线上（Y={1:F2}）", yLabel, yHit);
+                r.Notice = string.Format("与{0}在同一水平线上（Y={1:F2}）", yLabel, Yof(cursor.X, yHit));
                 return r;
             }
             return r;

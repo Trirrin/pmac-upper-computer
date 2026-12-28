@@ -18,29 +18,28 @@ namespace UpperComputer.Tests.Ui
         {
             public readonly FakePmacService Pmac = new FakePmacService();
             public readonly FakePmacController Controller;
-            public readonly PathPlanningForm Form;
+            public readonly PathPlanningPane Form;
+            public readonly PaneHost Host;
             private readonly TempDirectory _settings = new TempDirectory();
 
             public Bench()
             {
                 Controller = new FakePmacController(Pmac);
-                Form = new PathPlanningForm(
+                Form = new PathPlanningPane(
                     delegate { return new List<GeoShape> { new CircleShape { Center = new GeoPoint(40, 40), Radius = 15 } }; },
                     Pmac,
                     machineSettingsPath: _settings.GetPath(MachineSettingsStore.FileName));
-                Form.ShowInTaskbar = false;
-                Form.Opacity = 0;
-                Form.Show();
+                Host = new PaneHost(Form);
             }
 
             public int[] ListedNumbers
             {
-                get { return Form.ProgramSlotCombo.Items.Cast<PathPlanningForm.ProgramSlotItem>().Select(slot => slot.Number).ToArray(); }
+                get { return Form.ProgramSlotCombo.Items.Cast<PathPlanningPane.ProgramSlotItem>().Select(slot => slot.Number).ToArray(); }
             }
 
             public string StatusOf(int number)
             {
-                return Form.ProgramSlotCombo.Items.Cast<PathPlanningForm.ProgramSlotItem>()
+                return Form.ProgramSlotCombo.Items.Cast<PathPlanningPane.ProgramSlotItem>()
                     .Where(slot => slot.Number == number)
                     .Select(slot => slot.Status)
                     .FirstOrDefault();
@@ -60,7 +59,7 @@ namespace UpperComputer.Tests.Ui
 
             public void Dispose()
             {
-                Form.Dispose();
+                Host.Dispose();
                 _settings.Dispose();
             }
         }
@@ -140,7 +139,7 @@ namespace UpperComputer.Tests.Ui
             using (Bench bench = new Bench())
             {
                 bench.Form.ProgramSlotCombo.SelectedItem = bench.Form.ProgramSlotCombo.Items
-                    .Cast<PathPlanningForm.ProgramSlotItem>()
+                    .Cast<PathPlanningPane.ProgramSlotItem>()
                     .Single(slot => slot.Number == 12);
 
                 Assert.AreEqual("12", bench.Form.ProgramSlotCombo.Text);

@@ -83,7 +83,7 @@ namespace UpperComputer.Tests.Ui
                     "a fault latched before this window started a cycle is not news");
 
                 // 停止 writes P3000=0, which is how the PLC clears a latched fault.
-                MainFormTests.FindButton(app.MainForm, "停止").PerformClick();
+                app.MainForm.FindMotionButton("停止").PerformClick();
                 CollectionAssert.Contains(app.Pmac.SentCommands, "P3000=0");
                 app.PlcAnswers("0");
                 app.MainForm.TickStatusTimer();
@@ -105,7 +105,7 @@ namespace UpperComputer.Tests.Ui
         {
             using (HomingApp app = new HomingApp("0"))
             {
-                MainFormTests.FindButton(app.MainForm, "回零").PerformClick();
+                app.MainForm.FindMotionButton("回零").PerformClick();
                 Assert.AreEqual("已启动回零", app.CanvasNotice);
 
                 app.PlcAnswers(homingState);
@@ -122,7 +122,7 @@ namespace UpperComputer.Tests.Ui
         {
             using (HomingApp app = new HomingApp("0"))
             {
-                MainFormTests.FindButton(app.MainForm, "回零").PerformClick();
+                app.MainForm.FindMotionButton("回零").PerformClick();
                 app.PlcAnswers("913");
                 app.MainForm.TickStatusTimer();
 
@@ -142,7 +142,7 @@ namespace UpperComputer.Tests.Ui
         {
             using (HomingApp app = new HomingApp("0"))
             {
-                MainFormTests.FindButton(app.MainForm, "回零").PerformClick();
+                app.MainForm.FindMotionButton("回零").PerformClick();
 
                 // The PLC picks the start up on a later scan, so P3000 can still read 1, or already 10, when polled.
                 app.PlcAnswers("1");
@@ -167,7 +167,7 @@ namespace UpperComputer.Tests.Ui
             {
                 Assert.AreEqual(HomeNotFound, app.FaultLabel.Text);
 
-                MainFormTests.FindButton(app.MainForm, "回零").PerformClick();
+                app.MainForm.FindMotionButton("回零").PerformClick();
                 app.PlcAnswers("10");
                 app.MainForm.TickStatusTimer();
                 Assert.AreEqual("无", app.FaultLabel.Text);
@@ -199,7 +199,7 @@ namespace UpperComputer.Tests.Ui
         {
             using (HomingApp app = new HomingApp("0"))
             {
-                MainFormTests.FindButton(app.MainForm, "回零").PerformClick();
+                app.MainForm.FindMotionButton("回零").PerformClick();
                 app.MainForm.ClickToolbarButton("断开");
                 app.PlcAnswers("916");
                 app.MainForm.ClickToolbarButton("连接");

@@ -91,6 +91,65 @@ namespace UpperComputer.Tests.Helpers
             return item != null && item.Checked;
         }
 
+        public Button[] JogPad()
+        {
+            return new[] { JogButton(JogKey.Up), JogButton(JogKey.Left), JogButton(JogKey.Right), JogButton(JogKey.Down) };
+        }
+
+        /// <summary>The pad button of one direction; the Tag of each names its <see cref="JogKey"/>.</summary>
+        public Button JogButton(JogKey key)
+        {
+            return FindDescendants<Button>(this).Single(b => key.ToString().Equals(b.Tag));
+        }
+
+        public NumericUpDown JogSpeedInput()
+        {
+            GroupBox pad = FindGroupBox(this, "点动");
+            return pad.Controls.OfType<NumericUpDown>().Single();
+        }
+
+        // Raises the pad's mouse events through the designer-wired handlers, as a real press does.
+        public void PressJogButton(JogKey key)
+        {
+            RaiseMouse(JogButton(key), "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, 5, 5, 0));
+        }
+
+        public void ReleaseJogButton(JogKey key)
+        {
+            RaiseMouse(JogButton(key), "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, 5, 5, 0));
+        }
+
+        public void DragOffJogButton(JogKey key)
+        {
+            RaiseMouse(JogButton(key), "OnMouseLeave", EventArgs.Empty);
+        }
+
+        /// <summary>Another window took the mouse capture from the button while it was held.</summary>
+        public void LoseJogCapture(JogKey key)
+        {
+            RaiseMouse(JogButton(key), "OnMouseCaptureChanged", EventArgs.Empty);
+        }
+
+        public void LeaveJogSpeedInput()
+        {
+            RaiseMouse(JogSpeedInput(), "OnLeave", EventArgs.Empty);
+        }
+
+        private static void RaiseMouse(Control control, string method, EventArgs args)
+        {
+            typeof(Control).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(control, new object[] { args });
+        }
+
+        /// <summary>A button in the motion-control panel only: the planning pane's machine bar has a "停止" of its own.</summary>
+        public Button FindMotionButton(string text)
+        {
+            GroupBox motion = FindGroupBox(this, "运动控制");
+            return motion != null
+                ? motion.Controls.OfType<Button>().FirstOrDefault(b => b.Text == text)
+                : null;
+        }
+
         public IList<ToolStripMenuItem> GetDropDownMenuItems(string topLevelText)
         {
             if (MainMenuStrip == null)
@@ -125,13 +184,19 @@ namespace UpperComputer.Tests.Helpers
 
         public TextBox FocusInputTextBox()
         {
-            CoordinateInputPanel panel = Controls.OfType<CoordinateInputPanel>().FirstOrDefault();
+            CoordinateInputPanel panel = FindDescendant<CoordinateInputPanel>(this);
             if (panel == null)
             {
                 return null;
             }
             panel.FocusFirstBox();
             return panel.Controls.OfType<TextBox>().FirstOrDefault(t => t.Visible);
+        }
+
+        /// <summary>The control holding keyboard focus, through the nested page containers.</summary>
+        public Control GetFocusedControl()
+        {
+            return FocusedControl ?? ActiveControl;
         }
 
         public bool SendCmdKey(Keys keyData)
@@ -193,7 +258,7 @@ namespace UpperComputer.Tests.Helpers
 
         private ToolStripItem FindToolbarButton(string text)
         {
-            foreach (ToolStrip ts in Controls.OfType<ToolStrip>())
+            foreach (ToolStrip ts in FindDescendants<ToolStrip>(this))
             {
                 if (ts is MenuStrip || ts is StatusStrip)
                 {
@@ -208,6 +273,31 @@ namespace UpperComputer.Tests.Helpers
                 }
             }
             return null;
+        }
+
+        // The toolbar and the input panel sit inside the planning pane, out of reach of a plain Controls search.
+        private static T FindDescendant<T>(Control root) where T : Control
+        {
+            foreach (T hit in FindDescendants<T>(root))
+            {
+                return hit;
+            }
+            return null;
+        }
+
+        private static IEnumerable<T> FindDescendants<T>(Control root) where T : Control
+        {
+            foreach (Control child in root.Controls)
+            {
+                if (child is T typed)
+                {
+                    yield return typed;
+                }
+                foreach (T nested in FindDescendants<T>(child))
+                {
+                    yield return nested;
+                }
+            }
         }
 
         private ToolStripMenuItem FindMenuItem(string text)
