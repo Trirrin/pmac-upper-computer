@@ -74,8 +74,9 @@ namespace UpperComputer.Services.PathPlanning
 
             if (opt.Mode == WorkspaceMappingMode.AnchorToMachineOrigin)
             {
+                // The anchor is settled once the drawing's extent on the stage is known.
                 pivot = new GeoPoint(0, 0);
-                machineAnchor = new GeoPoint(opt.OffsetXMm, opt.OffsetYMm);
+                machineAnchor = new GeoPoint(0, 0);
                 scale = 1.0;
             }
             else if (opt.Mode == WorkspaceMappingMode.Manual)
@@ -146,6 +147,25 @@ namespace UpperComputer.Services.PathPlanning
                 GeoBounds.Empty,
                 safeBounds,
                 wasAutoScaledDown);
+
+            if (opt.Mode == WorkspaceMappingMode.AnchorToMachineOrigin)
+            {
+                // The drawing's corner that ends up top-left on the stage, once turned and flipped, goes
+                // to the anchor, so it spreads over +X/+Y from there. Manual mode keeps the drawing's
+                // own (0, 0) as the reference.
+                GeoBounds asDrawn = ComputeMappedBounds(shapes, provisional);
+                machineAnchor = new GeoPoint(opt.OffsetXMm - asDrawn.MinX, opt.OffsetYMm - asDrawn.MinY);
+                provisional = new WorkspaceTransform(
+                    pivot,
+                    machineAnchor,
+                    scale,
+                    opt.RotationDeg,
+                    opt.InvertY,
+                    drawingBounds,
+                    GeoBounds.Empty,
+                    safeBounds,
+                    wasAutoScaledDown);
+            }
 
             GeoBounds mappedBounds = ComputeMappedBounds(shapes, provisional);
 

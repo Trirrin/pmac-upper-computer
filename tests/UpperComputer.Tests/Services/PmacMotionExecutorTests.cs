@@ -43,11 +43,12 @@ namespace UpperComputer.Tests.Services
 
             /// <summary>The position of the axes at every progress report made while the rotary buffer was open.</summary>
             public readonly List<double> ProgressWhileOpen = new List<double>();
+            // Manual mode at 1:1 leaves the shapes where their coordinates say.
             public PathPlanningOptions Options { get; } = new PathPlanningOptions
             {
                 Mapping = new WorkspaceMappingOptions
                 {
-                    Mode = WorkspaceMappingMode.AnchorToMachineOrigin,
+                    Mode = WorkspaceMappingMode.Manual,
                     InvertY = false
                 }
             };

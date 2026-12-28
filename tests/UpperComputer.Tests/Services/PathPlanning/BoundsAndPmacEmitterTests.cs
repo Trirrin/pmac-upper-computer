@@ -29,7 +29,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions
             {
                 StrategyId = "pmac-linear-circle",
-                Mapping = new WorkspaceMappingOptions { Mode = WorkspaceMappingMode.AnchorToMachineOrigin, InvertY = false }
+                Mapping = new WorkspaceMappingOptions { Mode = WorkspaceMappingMode.Manual, InvertY = false }
             });
 
             Assert.IsFalse(plan.Validation.IsValid);
@@ -57,7 +57,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
                 StrategyId = "pmac-spline1",
                 SplineSegmentTimeMs = 120.0,
                 EnableSplinePreCompensation = true,
-                Mapping = new WorkspaceMappingOptions { Mode = WorkspaceMappingMode.AnchorToMachineOrigin, InvertY = false }
+                Mapping = new WorkspaceMappingOptions { Mode = WorkspaceMappingMode.Manual, InvertY = false }
             });
 
             Assert.IsFalse(plan.Validation.IsValid);
@@ -117,7 +117,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             MotionPlan plan = pipeline.Plan(shapes, Bounds, new PathPlanningOptions
             {
                 StrategyId = "pmac-linear-circle",
-                Mapping = new WorkspaceMappingOptions { Mode = WorkspaceMappingMode.AnchorToMachineOrigin, InvertY = false }
+                Mapping = new WorkspaceMappingOptions { Mode = WorkspaceMappingMode.Manual, InvertY = false }
             });
 
             Assert.IsFalse(plan.Validation.IsValid);

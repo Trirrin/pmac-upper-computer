@@ -10,7 +10,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
     [TestClass]
     public class MachineTrajectoryComparisonTests
     {
-        // The drawings lie where they are drawn: anchored to the machine origin, Y not flipped.
+        // The drawings lie where they are drawn: Manual mode at 1:1 with no offsets, Y not flipped.
         private static MotionPlan Plan(params GeoShape[] shapes)
         {
             List<GeoShape> list = new List<GeoShape>(shapes);
@@ -18,7 +18,7 @@ namespace UpperComputer.Tests.Services.PathPlanning
             {
                 Mapping = new WorkspaceMappingOptions
                 {
-                    Mode = WorkspaceMappingMode.AnchorToMachineOrigin,
+                    Mode = WorkspaceMappingMode.Manual,
                     InvertY = false
                 }
             });

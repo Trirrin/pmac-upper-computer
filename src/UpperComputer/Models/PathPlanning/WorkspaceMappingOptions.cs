@@ -3,6 +3,12 @@ using UpperComputer.Models;
 
 namespace UpperComputer.Models.PathPlanning
 {
+    /// <summary>
+    /// Where the drawing goes on the stage. The two fit modes centre its bounding box in the safe
+    /// area; AnchorToMachineOrigin puts the corner that lies top-left on the stage, once the drawing
+    /// is turned and flipped, on the machine origin plus the offsets; Manual puts the drawing's own
+    /// (0, 0) there with the given scale.
+    /// </summary>
     public enum WorkspaceMappingMode
     {
         FitPreserveScale = 0,
@@ -74,10 +80,10 @@ namespace UpperComputer.Models.PathPlanning
         /// <summary>Uniform scale factor used in Manual mode (must be positive).</summary>
         public double Scale { get; set; } = 1.0;
 
-        /// <summary>Machine X offset (mm) used in AnchorToMachineOrigin and Manual modes.</summary>
+        /// <summary>Machine X (mm) the anchored point lands on: the drawing's top-left corner in AnchorToMachineOrigin mode, its own origin in Manual mode.</summary>
         public double OffsetXMm { get; set; }
 
-        /// <summary>Machine Y offset (mm) used in AnchorToMachineOrigin and Manual modes.</summary>
+        /// <summary>Machine Y (mm) the anchored point lands on: the drawing's top-left corner in AnchorToMachineOrigin mode, its own origin in Manual mode.</summary>
         public double OffsetYMm { get; set; }
 
         /// <summary>CCW rotation in drawing space (degrees).</summary>
